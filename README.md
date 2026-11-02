@@ -201,7 +201,7 @@ and is never committed.
 
 ## Credits
 
-Built by [Aleks Szotek](https://github.com/al3ksh), co-authored with
+Built by [al3ksh](https://github.com/al3ksh), co-authored with
 **Claude Opus 5.5** by [Anthropic](https://www.anthropic.com).
 Developed and tested on a Dell Precision 5560 (Intel + NVIDIA T1200).
 
@@ -217,6 +217,6 @@ risk.
 
 <br>
 
-[MIT](LICENSE) © 2026 Aleks Szotek
+[MIT](LICENSE) © 2026 al3ksh
 
 </div>
