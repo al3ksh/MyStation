@@ -150,6 +150,15 @@ fn build_flyout(app: &AppHandle) {
     });
 }
 
+/// Escape in the flyout.
+pub fn close_flyout(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window(FLYOUT)
+        && w.is_visible().unwrap_or(false)
+    {
+        hide_flyout(app, &w);
+    }
+}
+
 fn show_flyout(app: &AppHandle, w: &WebviewWindow) {
     app.state::<WindowsState>().flyout_shows.fetch_add(1, Ordering::SeqCst);
     place_flyout(app, w);

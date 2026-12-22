@@ -7,10 +7,9 @@
   import { num, pct, watts, wh } from '../../lib/format'
   import { HISTORY_MINUTES } from '../../lib/history.svelte'
   import { chargeTargetPct, duration, onBatterySince, timeLeftMin, timeToFullMin } from '../../lib/battery'
-  import { chargeCfgLabel, PROFILE_LABEL } from '../../lib/labels'
   import { live } from '../../lib/telemetry.svelte'
   import { errorText, toasts } from '../../lib/toasts.svelte'
-  import type { BatteryProfile, HealthEntry, HistorySample } from '../../lib/types'
+  import type { HealthEntry, HistorySample } from '../../lib/types'
 
   let { samples }: { samples: HistorySample[] } = $props()
 
@@ -22,14 +21,7 @@
     )
   })
 
-  const DESCRIPTION: Record<BatteryProfile, string> = {
-    home: 'Holds 75–80%, ideal when plugged in at a desk',
-    campus: 'Charges to 100% before you head out',
-    storage: '50–60% for long-term storage',
-  }
-
   const app = $derived(live.app)
-  const active = $derived(app?.activeProfile?.kind === 'known' ? app.activeProfile.profile : null)
   const battery = $derived(live.telemetry?.battery ?? live.app?.battery ?? null)
   const pctPoints = $derived(samples.map((s) => ({ t: s.tsMs, v: s.batteryPct })))
   const wPoints = $derived(samples.map((s) => ({ t: s.tsMs, v: s.batteryW })))
@@ -46,22 +38,14 @@
   const charging = $derived(battery?.state === 'charging' && targetMwh != null && battery.remainingMwh < targetMwh)
   const timeToFull = $derived(charging ? timeToFullMin(samples, battery!.remainingMwh, targetMwh!) : null)
 
-  // Daily capacity as bars, relative to the factory capacity.
-  const healthMax = $derived(Math.max(...health.map((h) => h.designMwh), 1))
+  // Capacity moves by a percent or so a month: drawn on its own range, or the change can't be seen.
+  const capacity = $derived(health.map((h) => ({ t: Date.parse(h.date), v: h.fullMwh / 1000 })))
+  const capacityWh = $derived(capacity.map((c) => c.v))
 </script>
 
 <div class="stack">
   <Card>
-    <ModeControls thermal={false} disabled={app ? !app.availability.cctk : false} />
-    <ul>
-      {#each Object.keys(PROFILE_LABEL) as BatteryProfile[] as p (p)}
-        <li class:active={active === p}>
-          <span class="name">{PROFILE_LABEL[p]}</span>
-          <span class="secondary">{DESCRIPTION[p]}</span>
-          <span class="secondary num">{app ? chargeCfgLabel(app.profiles[p]) : '—'}</span>
-        </li>
-      {/each}
-    </ul>
+    <ModeControls thermal={false} describe disabled={app ? !app.availability.cctk : false} />
   </Card>
 
   <Card title="Health">
@@ -75,7 +59,7 @@
       <div><dt>Voltage</dt><dd class="num">{num(battery?.voltageV, 2, ' V')}</dd></div>
       <div><dt>Power</dt><dd class="num">{watts(battery?.powerW)}</dd></div>
       {#if stint && battery?.percent != null}
-        <div><dt>On battery since</dt><dd class="num">{onBatterySince(stint, now, battery.percent)}</dd></div>
+        <div><dt>On battery for</dt><dd class="num">{onBatterySince(stint, now, battery.percent)}</dd></div>
       {/if}
       {#if battery?.state === 'discharging'}
         <div><dt>Time left</dt><dd class="num">{timeLeft == null ? 'Estimating…' : duration(timeLeft)}</dd></div>
@@ -90,15 +74,20 @@
   </Card>
 
   <Card title="Capacity history">
-    {#if health.length}
-      <div class="bars" role="img" aria-label="Full charge capacity per day">
-        {#each health as h (h.date)}
-          <div class="bar" style:height="{(h.fullMwh / healthMax) * 100}%" title="{h.date}: {wh(h.fullMwh)}"></div>
-        {/each}
-      </div>
-      <div class="range secondary num">
-        <span>{health[0].date}</span>
-        <span>{health.at(-1)?.date}</span>
+    {#if health.length > 1}
+      <div class="history">
+        <LineChart
+          samples={capacity}
+          from={capacity[0].t}
+          to={capacity.at(-1)!.t}
+          unit=" Wh"
+          min={Math.floor(Math.min(...capacityWh)) - 1}
+          max={Math.ceil(Math.max(...capacityWh)) + 1}
+        />
+        <div class="range secondary num">
+          <span>{health[0].date}</span>
+          <span>{health.at(-1)?.date}</span>
+        </div>
       </div>
     {:else}
       <p class="secondary">Recorded once a day — check back tomorrow.</p>
@@ -121,31 +110,6 @@
     max-width: 880px;
   }
 
-  ul {
-    margin: 12px 0 0;
-    padding: 0;
-    list-style: none;
-    display: grid;
-    gap: 2px;
-  }
-
-  li {
-    display: grid;
-    grid-template-columns: 80px 1fr auto;
-    gap: 12px;
-    padding: 8px 10px;
-    border-radius: var(--r-ctl);
-    font-size: 13px;
-  }
-
-  li.active {
-    background: color-mix(in srgb, var(--accent) 12%, transparent);
-  }
-
-  .name {
-    font-weight: 600;
-  }
-
   dl {
     margin: 0;
     display: grid;
@@ -166,21 +130,6 @@
     margin: 2px 0 0;
     font-size: 18px;
     font-weight: 500;
-  }
-
-  .bars {
-    display: flex;
-    align-items: flex-end;
-    gap: 3px;
-    height: 100px;
-  }
-
-  .bar {
-    flex: 1;
-    min-width: 2px;
-    max-width: 16px;
-    background: var(--accent);
-    border-radius: 2px 2px 0 0;
   }
 
   .range {

@@ -221,7 +221,7 @@
   }
 
   dt {
-    color: var(--text-secondary);
+    color: var(--text-2);
   }
 
   dd {

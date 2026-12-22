@@ -36,6 +36,7 @@ pub fn run() {
             commands::open_monitor,
             commands::window_ready,
             commands::fit_flyout,
+            commands::close_flyout,
             commands::get_device_info,
             commands::get_app_name,
             commands::get_routines,

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { chargeTargetPct, duration, onBatterySince, timeLeftMin, timeToFullMin } from '../lib/battery'
+import { batteryIcon, chargeTargetPct, duration, onBatterySince, timeLeftMin, timeToFullMin } from '../lib/battery'
 import type { HistorySample } from '../lib/types'
 
 const at = (s: number, batteryW: number | null): HistorySample => ({
@@ -95,5 +95,21 @@ describe('onBatterySince', () => {
 
   test('no charge used yet shows only the time', () => {
     expect(onBatterySince({ sinceMs: 0, sincePct: 80.2 }, 3 * MIN, 80)).toBe('3 min')
+  })
+})
+
+describe('batteryIcon', () => {
+  test('fills with the charge, with a bolt while plugged in', () => {
+    const at = (percent: number | null, state: 'charging' | 'discharging' | 'bypass') => batteryIcon({ percent, state })
+    expect(at(82, 'discharging')).toBe('battery8')
+    expect(at(100, 'discharging')).toBe('battery10')
+    expect(at(3, 'discharging')).toBe('battery0')
+    expect(at(41, 'charging')).toBe('batteryCharging4')
+    expect(at(80, 'bypass')).toBe('batteryCharging8')
+  })
+
+  test('is neutral without a reading', () => {
+    expect(batteryIcon(null)).toBe('batteryUnknown')
+    expect(batteryIcon({ percent: null, state: 'discharging' })).toBe('batteryUnknown')
   })
 })

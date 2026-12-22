@@ -7,8 +7,9 @@
   import Toasts from '../components/Toasts.svelte'
   import { api } from '../lib/api'
   import { bannersFor } from '../lib/banners'
+  import { batteryIcon } from '../lib/battery'
   import { appName, FALLBACK_NAME } from '../lib/brand'
-  import { num, pct, temp, watts } from '../lib/format'
+  import { memory, num, pct, temp, watts } from '../lib/format'
   import type { IconName } from '../lib/icons'
   import { live, startWindow } from '../lib/telemetry.svelte'
   import { errorText, toasts } from '../lib/toasts.svelte'
@@ -71,7 +72,6 @@
     if (b.state === 'discharging') return ['On battery', watts(b.powerW)]
     return ['Plugged in', 'Battery bypassed']
   })
-  const batteryIcon = $derived<IconName>(battery?.state === 'discharging' ? 'battery' : 'batteryCharging')
 
   interface Row {
     icon: IconName
@@ -125,17 +125,23 @@
       {
         icon: 'memory',
         name: 'Memory',
-        value: mem ? `${num(mem.usedMb / 1024, 1)} / ${num(mem.totalMb / 1024, 1)} GB` : '—',
+        value: mem ? memory(mem.usedMb, mem.totalMb) : '—',
         bar: mem && mem.totalMb > 0 ? (mem.usedMb / mem.totalMb) * 100 : null,
       },
     ]
   }
 </script>
 
+<svelte:window
+  onkeydown={(e) => {
+    if (e.key === 'Escape') void api.closeFlyout().catch(() => {})
+  }}
+/>
+
 <div class="flyout" bind:this={root}>
   <div class="body">
     <header>
-      <Icon name={batteryIcon} size={28} />
+      <Icon name={batteryIcon(battery)} size={28} />
       <span class="big num">
         {#if battery?.percent != null}
           <AnimatedNumber value={battery.percent} suffix="%" />
@@ -155,7 +161,8 @@
     <section>
       <h2>Sensors</h2>
       <ul>
-        {#each rows as r (r.name)}
+        <!-- By place, not name: two devices can share a name. -->
+        {#each rows as r}
           <li class:low={r.low}>
             <Icon name={r.icon} />
             <span class="name" title={r.name}>{r.name}</span>
@@ -289,11 +296,11 @@
   }
 
   .low .num {
-    color: var(--danger, #e81123);
+    color: var(--danger);
   }
 
   .low .bar span {
-    background: var(--danger, #e81123);
+    background: var(--danger);
   }
 
   .bar span {

@@ -35,7 +35,7 @@
     /* Solid: a toast must stay legible over anything. */
     background: var(--solid);
     border: 1px solid var(--border);
-    border-left: 3px solid #ff99a4;
+    border-left: 3px solid var(--danger);
     border-radius: var(--r-ctl);
     animation: in 150ms var(--ease) both;
   }

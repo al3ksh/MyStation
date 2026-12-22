@@ -39,51 +39,55 @@
           <span class="chip"><Icon name={a.icon} />{a.text}</span>
         {/each}
         {#if routine.notify}
-          <span class="chip only" title="Notifies"><Icon name="bell" /></span>
+          <span class="chip"><Icon name="bell" />Notify</span>
         {/if}
         {#if undoes}
-          <span class="chip only" title={manual ? 'Undoes when it stops' : 'Undoes when it ends'}><Icon name="undo" /></span>
+          <span class="chip" title={manual ? 'Undoes when it stops' : 'Undoes when it ends'}><Icon name="undo" />Undo</span>
         {/if}
       </span>
     </button>
+    {#if !(first && last)}
+      <span class="tools">
+        <button
+          type="button"
+          class="icon-btn"
+          aria-label="Move {routine.name} up"
+          disabled={first}
+          onclick={() => onmove(-1)}><Icon name="up" /></button
+        >
+        <button
+          type="button"
+          class="icon-btn"
+          aria-label="Move {routine.name} down"
+          disabled={last}
+          onclick={() => onmove(1)}><Icon name="down" /></button
+        >
+      </span>
+    {/if}
     <Switch checked={routine.enabled} label={routine.name} onchange={ontoggle} />
   </div>
 
-  <div class="bottom">
-    {#if running}
-      <span class="status">Running</span>
-      <button type="button" class="btn" aria-label="Stop {routine.name}" onclick={onstop}>
-        <Icon name="stop" /> Stop
-      </button>
-    {:else if manual && routine.enabled}
-      <button type="button" class="btn" aria-label="Start {routine.name}" onclick={onstart}>
-        <Icon name="play" /> Start
-      </button>
-    {/if}
-    <span class="tools">
-      <button
-        type="button"
-        class="icon-btn"
-        aria-label="Move {routine.name} up"
-        disabled={first}
-        onclick={() => onmove(-1)}><Icon name="up" /></button
-      >
-      <button
-        type="button"
-        class="icon-btn"
-        aria-label="Move {routine.name} down"
-        disabled={last}
-        onclick={() => onmove(1)}><Icon name="down" /></button
-      >
-    </span>
-  </div>
+  {#if running || (manual && routine.enabled)}
+    <div class="bottom">
+      {#if running}
+        <span class="status">Running</span>
+        <button type="button" class="btn" aria-label="Stop {routine.name}" onclick={onstop}>
+          <Icon name="stop" /> Stop
+        </button>
+      {:else}
+        <button type="button" class="btn" aria-label="Start {routine.name}" onclick={onstart}>
+          <Icon name="play" /> Start
+        </button>
+      {/if}
+    </div>
+  {/if}
 </div>
 
 <style>
   .card {
     display: grid;
     gap: 8px;
-    padding: 12px 12px 8px 16px;
+    padding: 12px 12px 12px 16px;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--r-card);
@@ -140,10 +144,6 @@
     border-radius: 999px;
   }
 
-  .chip.only {
-    padding: 0 9px;
-  }
-
   .then {
     color: var(--text-2);
   }
@@ -152,7 +152,6 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    min-height: 32px;
   }
 
   .status {
@@ -164,13 +163,7 @@
   .tools {
     display: flex;
     gap: 2px;
-    margin-left: auto;
-    opacity: 0;
-  }
-
-  .card:hover .tools,
-  .card:focus-within .tools {
-    opacity: 1;
+    color: var(--text-2);
   }
 
   .btn {

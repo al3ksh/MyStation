@@ -1,4 +1,5 @@
-import type { BatteryStint, ChargeCfg, HistorySample } from './types'
+import type { IconName } from './icons'
+import type { BatterySnapshot, BatteryStint, ChargeCfg, HistorySample } from './types'
 
 const WINDOW_MS = 5 * 60_000
 const MIN_SPAN_MS = 60_000
@@ -52,4 +53,13 @@ export function onBatterySince(stint: BatteryStint, nowMs: number, percent: numb
   const time = duration(Math.max(0, Math.floor((nowMs - stint.sinceMs) / 60_000)))
   const used = stint.sincePct == null ? 0 : Math.round(stint.sincePct - percent)
   return used > 0 ? `${time}, −${used}%` : time
+}
+
+type Tenth = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10
+
+/** The battery filled to its charge, with a bolt while plugged in. */
+export function batteryIcon(b: Pick<BatterySnapshot, 'percent' | 'state'> | null): IconName {
+  if (b?.percent == null) return 'batteryUnknown'
+  const tenth = Math.min(10, Math.max(0, Math.round(b.percent / 10))) as Tenth
+  return b.state === 'discharging' ? `battery${tenth}` : `batteryCharging${tenth}`
 }

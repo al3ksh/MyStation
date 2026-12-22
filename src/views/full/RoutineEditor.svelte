@@ -2,7 +2,7 @@
   import { untrack } from 'svelte'
   import ChipGroup from '../../components/ChipGroup.svelte'
   import Icon from '../../components/Icon.svelte'
-  import { POWER_MODE_LABEL, PROFILE_LABEL, THERMAL_LABEL, powerModeFor } from '../../lib/labels'
+  import { PROFILE_LABEL, THERMAL_LABEL, powerModeFor } from '../../lib/labels'
   import {
     CONDITION_KINDS,
     DAYS,
@@ -70,7 +70,7 @@
   const networks = $derived([...new Set([options.ssid, ...options.networks].filter((n): n is string => !!n))])
   const keepPowerMode = $derived(
     live.app?.matchPowerMode && draft.actions.thermal
-      ? `Match thermal mode (${POWER_MODE_LABEL[powerModeFor(draft.actions.thermal)]})`
+      ? `Match thermal mode (${POWER_MODE_SHORT[powerModeFor(draft.actions.thermal)]})`
       : "Don't change",
   )
   const ifTitle = $derived(
@@ -111,7 +111,19 @@
 </script>
 
 <section class="editor" aria-label={isNew ? 'New routine' : 'Edit routine'}>
-  <h2>{isNew ? 'New routine' : 'Edit routine'}</h2>
+  <header>
+    <h2>{isNew ? 'New routine' : 'Edit routine'}</h2>
+    <input
+      aria-label="Name"
+      class="name"
+      maxlength={NAME_MAX}
+      value={shownName}
+      oninput={(e) => {
+        named = true
+        draft.name = e.currentTarget.value
+      }}
+    />
+  </header>
 
   <div class="block">
     <div class="title"><span class="badge if">If</span>{ifTitle}</div>
@@ -261,7 +273,11 @@
                 min="5"
                 max="95"
                 value={c.percent}
-                oninput={(e) => (c.percent = number(e))}
+                oninput={(e) => {
+                  // A listed value on the way to another (10 to 100) keeps the field.
+                  otherPct = true
+                  c.percent = number(e)
+                }}
               />
             {/if}
           </div>
@@ -286,7 +302,10 @@
                 min="1"
                 max="60"
                 value={c.days}
-                oninput={(e) => (c.days = number(e))}
+                oninput={(e) => {
+                  otherDays = true
+                  c.days = number(e)
+                }}
               />
             {/if}
           </div>
@@ -341,16 +360,6 @@
   {#if problem}<p class="hint">{problem}</p>{/if}
 
   <footer>
-    <input
-      aria-label="Name"
-      class="name"
-      maxlength={NAME_MAX}
-      value={shownName}
-      oninput={(e) => {
-        named = true
-        draft.name = e.currentTarget.value
-      }}
-    />
     <span class="spacer"></span>
     {#if !isNew}
       <button type="button" class="btn" onclick={ondelete}><Icon name="delete" /> Delete</button>
@@ -375,6 +384,14 @@
     margin: 0;
     font-size: 14px;
     font-weight: 600;
+  }
+
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
   }
 
   .block {
@@ -501,7 +518,7 @@
 
   input:not([type]),
   input.name {
-    width: 240px;
+    width: 280px;
     max-width: 100%;
   }
 

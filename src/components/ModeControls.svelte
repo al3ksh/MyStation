@@ -2,16 +2,16 @@
   import { api } from '../lib/api'
   import type { IconName } from '../lib/icons'
   import { activeProfileLabel, chargeRangeLabel, PROFILE_LABEL, THERMAL_LABEL } from '../lib/labels'
+  import { pending, write } from '../lib/modes.svelte'
   import { live } from '../lib/telemetry.svelte'
-  import { errorText, toasts } from '../lib/toasts.svelte'
-  import type { AppState, BatteryProfile, ThermalMode } from '../lib/types'
+  import type { BatteryProfile, ThermalMode } from '../lib/types'
   import TileGroup from './TileGroup.svelte'
 
   interface Props {
     disabled?: boolean
     battery?: boolean
     thermal?: boolean
-    /** Thermal tiles explain each mode (the full window has room for it). */
+    /** Tiles explain each option (the full window has room for it). */
     describe?: boolean
   }
 
@@ -33,6 +33,11 @@
     Optimized: 'Balanced default',
     UltraPerformance: 'Max clocks, louder fans',
   }
+  const PROFILE_DESCRIPTION: Record<BatteryProfile, string> = {
+    home: 'plugged in most of the day',
+    campus: 'before you head out',
+    storage: 'unused for a while',
+  }
   const thermalOptions = $derived(
     THERMAL_ORDER.map((m) => ({
       value: m,
@@ -43,36 +48,19 @@
     })),
   )
 
-  // The option being written: a cctk write takes ~7 s, so the click is shown at once and the
-  // indicator pulses until the BIOS answers. A failure falls back to the BIOS value.
-  let pendingProfile = $state<BatteryProfile | null>(null)
-  let pendingThermal = $state<ThermalMode | null>(null)
-
   const app = $derived(live.app)
   const profileOptions = $derived(
     (Object.keys(PROFILE_LABEL) as BatteryProfile[]).map((p) => ({
       value: p,
       label: PROFILE_LABEL[p],
       icon: PROFILE_ICON[p],
-      sub: app ? chargeRangeLabel(app.profiles[p]) : '—',
+      sub: (app ? chargeRangeLabel(app.profiles[p]) : '—') + (describe ? ` · ${PROFILE_DESCRIPTION[p]}` : ''),
     })),
   )
   const profileValue = $derived(app?.activeProfile?.kind === 'known' ? app.activeProfile.profile : null)
 
-  async function run<T>(value: T, call: (v: T) => Promise<AppState>, setPending: (v: T | null) => void) {
-    setPending(value)
-    try {
-      live.app = await call(value)
-    } catch (e) {
-      toasts.push(errorText(e))
-    } finally {
-      setPending(null)
-    }
-  }
-
-  const setProfile = (v: string) =>
-    run(v as BatteryProfile, api.setBatteryProfile, (p) => (pendingProfile = p))
-  const setThermal = (v: string) => run(v as ThermalMode, api.setThermalMode, (m) => (pendingThermal = m))
+  const setProfile = (v: string) => write('battery', v as BatteryProfile, api.setBatteryProfile)
+  const setThermal = (v: string) => write('thermal', v as ThermalMode, api.setThermalMode)
 </script>
 
 {#if battery}
@@ -86,9 +74,9 @@
     <TileGroup
       label="Battery profile"
       options={profileOptions}
-      value={pendingProfile ?? profileValue}
+      value={pending.battery ?? profileValue}
       disabled={disabled || !app}
-      busy={pendingProfile !== null}
+      busy={pending.battery !== null}
       onchange={setProfile}
     />
   </section>
@@ -100,9 +88,9 @@
     <TileGroup
       label="Thermal mode"
       options={thermalOptions}
-      value={pendingThermal ?? app?.thermal ?? null}
+      value={pending.thermal ?? app?.thermal ?? null}
       disabled={disabled || !app}
-      busy={pendingThermal !== null}
+      busy={pending.thermal !== null}
       onchange={setThermal}
     />
   </section>

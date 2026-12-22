@@ -423,7 +423,7 @@
 
   .state {
     font-size: 13px;
-    color: var(--text-secondary);
+    color: var(--text-2);
   }
 
   .state.on {
@@ -500,7 +500,7 @@
   }
 
   .warn {
-    color: var(--danger, #e81123);
+    color: var(--danger);
   }
 
   .subhead {

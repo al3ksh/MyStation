@@ -81,6 +81,13 @@
     if (t) untrack(() => history.append(t))
   })
 
+  // Every page starts at its top, not where the last one was scrolled to.
+  let main: HTMLElement
+  $effect(() => {
+    void section
+    main.scrollTop = 0
+  })
+
   const app = $derived(live.app)
   const banners = $derived(app ? bannersFor(app) : [])
 </script>
@@ -105,7 +112,7 @@
     <div class="device">
       <span class="avatar"><Icon name="laptop" size={20} /></span>
       <div>
-        <div class="model">{device?.model ?? 'Dell Precision'}</div>
+        <div class="model">{device?.model ?? 'Dell laptop'}</div>
         {#if device?.serviceTag}
           <div class="secondary tag">Service tag <span class="num">{device.serviceTag}</span></div>
         {/if}
@@ -120,7 +127,7 @@
     {@render item('Settings', 'settings', !!app?.updateVersion)}
   </nav>
 
-  <main>
+  <main bind:this={main}>
     <h1>{section}</h1>
     {#if banners.length}
       <div class="banners">

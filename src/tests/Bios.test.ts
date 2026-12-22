@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { BiosSetting } from '../lib/types'
 
@@ -91,13 +91,13 @@ describe('BIOS page', () => {
 
   test('cancelling writes nothing and keeps the shown value', async () => {
     render(Bios)
-    const select = (await screen.findByLabelText('Keyboard backlight')) as HTMLSelectElement
-    await fireEvent.change(select, { target: { value: 'Dim' } })
+    const chips = within(await screen.findByRole('group', { name: 'Keyboard backlight' }))
+    await fireEvent.click(chips.getByRole('button', { name: 'Dim' }))
     expect(screen.getByRole('dialog').textContent).toContain('Bright')
     await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(writes()).toEqual([])
-    expect(select.value).toBe('Bright')
+    expect(chips.getByRole('button', { name: 'Bright' }).getAttribute('aria-pressed')).toBe('true')
   })
 
   test('Escape cancels the confirmation', async () => {
@@ -111,15 +111,16 @@ describe('BIOS page', () => {
   test('children hide while their parent is Disabled', async () => {
     render(Bios)
     await screen.findByLabelText('Backlight timeout when plugged in')
-    await fireEvent.change(screen.getByLabelText('Keyboard backlight'), { target: { value: 'Disabled' } })
+    const chips = within(screen.getByRole('group', { name: 'Keyboard backlight' }))
+    await fireEvent.click(chips.getByRole('button', { name: 'Off' }))
     await fireEvent.click(screen.getByRole('button', { name: 'Change' }))
     await waitFor(() => expect(screen.queryByLabelText('Backlight timeout when plugged in')).toBeNull())
   })
 
   test('a setting the BIOS did not report cannot be changed', async () => {
     render(Bios)
-    const sd = await screen.findByRole('switch', { name: 'SD card reader' })
-    expect((sd as HTMLButtonElement).disabled).toBe(true)
+    expect((await screen.findByText('SD card reader')).closest('.row')!.textContent).toContain('Unknown')
+    expect(screen.queryByRole('switch', { name: 'SD card reader' })).toBeNull()
   })
 
   test('numbers offer exactly their range', async () => {
@@ -147,5 +148,40 @@ describe('BIOS page', () => {
     expect((await screen.findByText('Dell Command | Configure (cctk.exe) not found.')).textContent).toBeTruthy()
     await fireEvent.click(screen.getByRole('button', { name: /Try again/ }))
     expect(await screen.findByRole('switch', { name: 'Camera' })).toBeTruthy()
+  })
+
+  test('a written change is still shown after leaving the page', async () => {
+    const first = render(Bios)
+    await fireEvent.click(await screen.findByRole('switch', { name: 'Camera' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Change' }))
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Camera' }).getAttribute('aria-checked')).toBe('false'))
+    first.unmount()
+    render(Bios)
+    expect(screen.getByRole('switch', { name: 'Camera' }).getAttribute('aria-checked')).toBe('false')
+  })
+
+  test('leaving during the first read does not start a second one', async () => {
+    const first = render(Bios)
+    first.unmount()
+    render(Bios)
+    expect(await screen.findByRole('switch', { name: 'Camera' })).toBeTruthy()
+    expect(invoke.mock.calls.filter(([c]) => c === 'get_bios_settings')).toHaveLength(1)
+  })
+
+  test('the confirmation keeps the focus inside and gives it back', async () => {
+    render(Bios)
+    const camera = await screen.findByRole('switch', { name: 'Camera' })
+    camera.focus()
+    await fireEvent.click(camera)
+    const [change, cancel] = [screen.getByRole('button', { name: 'Change' }), screen.getByRole('button', { name: 'Cancel' })]
+    expect(document.activeElement).toBe(cancel)
+    await fireEvent.keyDown(cancel, { key: 'Tab' })
+    expect(document.activeElement).toBe(change)
+    await fireEvent.keyDown(change, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(cancel)
+    // Escape works wherever the focus went.
+    await fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(camera)
   })
 })

@@ -22,6 +22,7 @@ vi.mock('@tauri-apps/api/event', () => ({
 
 const { default: FullWindow } = await import('../views/FullWindow.svelte')
 const { live } = await import('../lib/telemetry.svelte')
+const { updates } = await import('../lib/updates.svelte')
 
 function appState(over: Partial<AppState> = {}): AppState {
   return {
@@ -109,6 +110,7 @@ const openBattery = () => open('Battery')
 
 beforeEach(() => {
   invoke.mockReset()
+  updates.status = { kind: 'idle' }
 })
 
 afterEach(() => live.stop())
@@ -175,16 +177,16 @@ describe('FullWindow', () => {
     route(appState({ onBatterySince: { sinceMs: Date.now() - 134 * 60_000, sincePct: 100 } }))
     render(FullWindow)
     await openBattery()
-    expect(await screen.findByText('On battery since')).toBeTruthy()
+    expect(await screen.findByText('On battery for')).toBeTruthy()
     expect(screen.getByText('2 h 14 min, −18%')).toBeTruthy()
   })
 
-  test('no "on battery since" on AC', async () => {
+  test('no "on battery for" on AC', async () => {
     route(appState())
     render(FullWindow)
     await openBattery()
     expect(await screen.findByText('Wear')).toBeTruthy()
-    expect(screen.queryByText('On battery since')).toBeNull()
+    expect(screen.queryByText('On battery for')).toBeNull()
   })
 
   test('charging estimates the time to the charge limit', async () => {
@@ -300,7 +302,7 @@ describe('FullWindow', () => {
     expect(tile('CPU').textContent).toContain('7%')
     expect(tile('GPU').textContent).toContain('3%')
     expect(tile('Memory').textContent).toContain('31%')
-    expect(tile('Memory').textContent).toContain('10.0 / 32.0 GB')
+    expect(tile('Memory').textContent).toContain('10.0 / 32 GB')
     expect(tile('Samsung PM9A1').textContent).toContain('12%')
     expect(screen.getByRole('heading', { name: /^GPU load/ })).toBeTruthy()
     expect(screen.queryByRole('heading', { name: /^CPU temperature/ })).toBeNull()
@@ -440,5 +442,64 @@ describe('FullWindow', () => {
     route(appState())
     render(FullWindow)
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('get_history', { minutes: 30 }))
+  })
+
+  test('a mode being written still shows after changing the page', async () => {
+    const state = appState()
+    route(state)
+    const routed = invoke.getMockImplementation()!
+    let done!: (s: AppState) => void
+    invoke.mockImplementation((cmd: string, args?: { enabled?: boolean }) =>
+      cmd === 'set_thermal_mode' ? new Promise((r) => (done = r)) : routed(cmd, args),
+    )
+    render(FullWindow)
+    await loaded()
+    await fireEvent.click(screen.getByRole('radio', { name: 'Quiet' }))
+    await open('Performance')
+    expect(screen.getByRole('radiogroup', { name: 'Thermal mode' }).getAttribute('aria-busy')).toBe('true')
+    expect(screen.getByRole('radio', { name: 'Quiet' }).getAttribute('aria-checked')).toBe('true')
+    done({ ...state, thermal: 'Quiet' })
+    await waitFor(() => expect(screen.getByRole('radiogroup', { name: 'Thermal mode' }).getAttribute('aria-busy')).toBe('false'))
+  })
+
+  test('an update being installed cannot be started again after changing the page', async () => {
+    route(appState())
+    let fail!: (e: unknown) => void
+    const downloadAndInstall = vi.fn(() => new Promise<void>((_, reject) => (fail = reject)))
+    checkUpdate.mockResolvedValue({ version: '0.2.0', downloadAndInstall })
+    render(FullWindow)
+    await open('Settings')
+    await fireEvent.click(await screen.findByRole('button', { name: 'Check for updates' }))
+    await fireEvent.click(await screen.findByRole('button', { name: 'Install and restart' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Overview' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(await screen.findByText('Downloading and installing…')).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Check for updates' }) as HTMLButtonElement).disabled).toBe(true)
+    fail(new Error('connection lost'))
+    expect(await screen.findByText(/connection lost/)).toBeTruthy()
+  })
+
+  test('each page opens at its top', async () => {
+    route(appState())
+    render(FullWindow)
+    await loaded()
+    const main = screen.getByRole('main')
+    main.scrollTop = 300
+    await fireEvent.click(screen.getByRole('button', { name: 'Battery' }))
+    expect(main.scrollTop).toBe(0)
+  })
+
+  test('capacity history shows its own range, not from zero', async () => {
+    route(appState())
+    const routed = invoke.getMockImplementation()!
+    const day = (date: string, fullMwh: number) => ({ date, fullMwh, designMwh: 97000, cycles: null })
+    invoke.mockImplementation((cmd: string) =>
+      cmd === 'get_health_log' ? Promise.resolve([day('2026-10-01', 84000), day('2026-12-01', 82500)]) : routed(cmd),
+    )
+    render(FullWindow)
+    await openBattery()
+    const card = (await screen.findByText('2026-10-01')).closest('.history')!
+    expect(card.textContent).toContain('85 Wh')
+    expect(card.textContent).toContain('81 Wh')
   })
 })

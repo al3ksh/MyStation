@@ -169,6 +169,11 @@ pub fn fit_flyout(window: tauri::WebviewWindow, height: f64) {
     crate::windows::fit_flyout(&window, height);
 }
 
+#[tauri::command(async)]
+pub fn close_flyout(app: AppHandle) {
+    crate::windows::close_flyout(&app);
+}
+
 /// The calling window has painted its first state: show it now, never blank.
 #[tauri::command(async)]
 pub fn window_ready(window: tauri::WebviewWindow) {

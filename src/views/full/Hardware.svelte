@@ -342,7 +342,7 @@
 
 <style>
   .warn {
-    color: var(--danger, #e81123);
+    color: var(--danger);
   }
 
   .stack {
@@ -412,7 +412,7 @@
   }
 
   .status.bad {
-    color: var(--danger, #e81123);
+    color: var(--danger);
   }
 
   .wear {
@@ -450,7 +450,7 @@
   }
 
   dt {
-    color: var(--text-secondary);
+    color: var(--text-2);
   }
 
   dd {

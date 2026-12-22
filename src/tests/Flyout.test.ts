@@ -339,4 +339,21 @@ describe('Flyout', () => {
     await loaded()
     expect(screen.getByText('MyStation')).toBeTruthy()
   })
+
+  test('Escape closes the flyout', async () => {
+    invoke.mockImplementation((cmd: string) => Promise.resolve(cmd === 'get_state' ? appState() : undefined))
+    render(Flyout)
+    await loaded()
+    await fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(invoke).toHaveBeenCalledWith('close_flyout')
+  })
+
+  test('two devices of the same name both show', async () => {
+    const mouse = { name: 'Mouse', kind: 'mouse' as const }
+    const s = appState({ peripherals: [{ ...mouse, batteryPct: 40 }, { ...mouse, batteryPct: 70 }] })
+    invoke.mockImplementation((cmd: string) => Promise.resolve(cmd === 'get_state' ? s : undefined))
+    render(Flyout)
+    await loaded()
+    expect(screen.getAllByText('Mouse')).toHaveLength(2)
+  })
 })
