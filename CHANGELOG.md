@@ -1,8 +1,35 @@
 # Changelog
 
-Each release's section becomes its GitHub Release notes and the notes the
-in-app updater shows. `npm run release` refuses to publish a version that has
-no section here.
+Each release's section becomes its GitHub Release notes. `npm run release`
+refuses to publish a version that has no section here.
+
+## Unreleased
+
+- Routines are dependable. A set time that passed while the laptop was off
+  now waits for the Wi-Fi and the other conditions to be known instead of being
+  skipped, routines keep working while a BIOS change is being written, and
+  setting the clock back doesn't silence them. "Days on AC" starts over also
+  when you unplug the laptop while it sleeps. A Wi-Fi network or display that
+  Windows can't report for a moment no longer counts as disconnected.
+- After sign-in, the battery, BIOS modes and Dell sensors appear on their own
+  when Windows or Dell's services are slow to start; before, they could stay
+  empty until you restarted the app.
+- The time on battery counts from the last unplugging, also after sleep.
+- Start at sign-in shows Off when its task was switched off in Task
+  Scheduler.
+- Automation: a routine that couldn't be saved stays open with your changes.
+  The name comes first in the editor, the arrows that change the order are
+  always visible, and the cards say "Notify" and "Undo" in words.
+- Battery profiles show their charge range and what they are for right on the
+  tile, and capacity history is a line chart. The battery icon shows the
+  level.
+- A change to the battery profile or thermal mode shows it is still being
+  written when you switch pages, and so do an update being installed and a
+  BIOS setting.
+- BIOS: settings with a few choices are buttons instead of a list, and one the
+  BIOS didn't report says "Unknown".
+- Esc closes the flyout. Memory reads as "10.0 / 32 GB", red text is easier to
+  read, and pages open at the top and fit a narrow window.
 
 ## 0.9.0 — 2026-11-02
 

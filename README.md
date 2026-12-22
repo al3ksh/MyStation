@@ -74,8 +74,8 @@ Precision, **MyXPS** on an XPS, **MyLatitude** on a Latitude, and
 
 ### Tray flyout
 Click the tray icon for charge, power draw and temperatures. Switch the
-battery profile or thermal mode in one click. The tray icon shows the charge
-level live.
+battery profile or thermal mode in one click. Connected Bluetooth devices show
+their battery there too, and the tray icon shows the laptop's charge live.
 
 | Battery profile | Charge range | For |
 |-----------------|--------------|-----|
@@ -103,12 +103,13 @@ level live.
 | **Power** | Integrated vs. NVIDIA graphics, a per-app graphics choice (Auto / Integrated / NVIDIA), battery use by app, sleep drain. |
 | **Hardware** | Drive health and wear forecast, startup apps and boot time, USB devices and their speed, displays and what they could run at. |
 | **Spec** | The processor, memory, graphics, storage, screen, Wi-Fi, Thunderbolt, TPM — read from the laptop itself. |
-| **Automation** | Routines: when you join a Wi-Fi network, plug in or unplug, connect a display or Bluetooth device, drop below a battery level, stay plugged in for days, or at a set time — switch the thermal mode, battery profile and Windows power mode. |
+| **Automation** | Routines switch the thermal mode, battery profile and Windows power mode when you join a Wi-Fi network, plug in or unplug, connect a display or Bluetooth device, drop below a battery level, stay plugged in for days, or at a time of day. Combine several conditions, set a stretch like 09:00–17:00, or start one by hand; with Undo it puts everything back when it ends. |
 | **BIOS** | Read and change supported BIOS options. |
-| **Settings** | Autostart and updates. |
+| **Settings** | Autostart, updates, and matching the Windows power mode to the thermal mode. |
 
-**Signed updates.** New versions come from GitHub Releases, are verified
-against the app's signing key and install in the background.
+**Signed updates.** The app finds new versions on GitHub Releases. You install
+them from Settings: the download is checked against the app's signing key and
+the app restarts.
 
 ## Requirements
 
@@ -140,7 +141,7 @@ against the app's signing key and install in the background.
 
 ## Build from source
 
-You need [Node.js](https://nodejs.org) 20+, [Rust](https://rustup.rs) (stable,
+You need [Node.js](https://nodejs.org) 22.12+, [Rust](https://rustup.rs) (stable,
 edition 2024) and the
 [Tauri prerequisites for Windows](https://tauri.app/start/prerequisites/).
 
@@ -193,8 +194,9 @@ scripts/       version bump and release (signed installer + updater manifest)
    reads. Its notes come from the changelog.
 
 The script refuses to run when the tree is dirty, when master is not level
-with origin, or when the version has no changelog section. Add `--dry-run` to
-build without publishing. The signing key stays on the maintainer's machine
+with origin, when CI has not passed for that commit, or when the version has
+no changelog section. It publishes only an installer signed with the key
+installed apps trust. Add `--dry-run` to build without publishing. The signing key stays on the maintainer's machine
 and is never committed.
 
 </details>

@@ -46,25 +46,27 @@
         {/if}
       </span>
     </button>
-    {#if !(first && last)}
-      <span class="tools">
-        <button
-          type="button"
-          class="icon-btn"
-          aria-label="Move {routine.name} up"
-          disabled={first}
-          onclick={() => onmove(-1)}><Icon name="up" /></button
-        >
-        <button
-          type="button"
-          class="icon-btn"
-          aria-label="Move {routine.name} down"
-          disabled={last}
-          onclick={() => onmove(1)}><Icon name="down" /></button
-        >
-      </span>
-    {/if}
-    <Switch checked={routine.enabled} label={routine.name} onchange={ontoggle} />
+    <span class="side">
+      {#if !(first && last)}
+        <span class="tools">
+          <button
+            type="button"
+            class="icon-btn"
+            aria-label="Move {routine.name} up"
+            disabled={first}
+            onclick={() => onmove(-1)}><Icon name="up" /></button
+          >
+          <button
+            type="button"
+            class="icon-btn"
+            aria-label="Move {routine.name} down"
+            disabled={last}
+            onclick={() => onmove(1)}><Icon name="down" /></button
+          >
+        </span>
+      {/if}
+      <Switch checked={routine.enabled} label={routine.name} onchange={ontoggle} />
+    </span>
   </div>
 
   {#if running || (manual && routine.enabled)}
@@ -101,15 +103,22 @@
     opacity: 0.6;
   }
 
+  /* The tools lie over the end of the name's line, so the chips below get the card's full width. */
   .top {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .side {
     display: flex;
-    align-items: flex-start;
+    grid-area: 1 / 2;
     gap: 12px;
+    align-self: start;
   }
 
   .main {
     display: grid;
-    flex: 1;
+    grid-area: 1 / 1 / 2 / 3;
     gap: 10px;
     min-width: 0;
     padding: 4px 0;
@@ -122,6 +131,8 @@
   }
 
   .name {
+    padding-right: 160px;
+    overflow-wrap: anywhere;
     font-size: 15px;
     font-weight: 600;
   }
@@ -145,6 +156,7 @@
   }
 
   .then {
+    display: inline-flex;
     color: var(--text-2);
   }
 

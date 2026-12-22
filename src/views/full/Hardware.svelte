@@ -455,6 +455,7 @@
 
   dd {
     margin: 0;
+    white-space: nowrap;
   }
 
   .volume,
