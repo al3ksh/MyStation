@@ -205,15 +205,17 @@ pub fn get_routines(core: State<'_, Core>) -> Vec<Routine> {
 #[tauri::command(async)]
 pub fn set_routines(core: State<'_, Core>, routines: Vec<Routine>) -> Result<Vec<Routine>, String> {
     automation::validate(&routines)?;
-    let old = {
-        let mut cfg = core.config.lock_ok();
-        let mut next = cfg.clone();
-        next.routines = routines.clone();
-        config::save(&config_path(), &next).map_err(|e| format!("Could not save settings: {e}"))?;
-        std::mem::replace(&mut *cfg, next).routines
-    };
     {
+        // Held across both, so no tick runs the new routines before the engine knows they changed.
+        // Always the engine's lock first, then the config's.
         let mut state = core.automation.lock_ok();
+        let old = {
+            let mut cfg = core.config.lock_ok();
+            let mut next = cfg.clone();
+            next.routines = routines.clone();
+            config::save(&config_path(), &next).map_err(|e| format!("Could not save settings: {e}"))?;
+            std::mem::replace(&mut *cfg, next).routines
+        };
         state.rules_changed(Local::now().naive_local(), &old, &routines);
         crate::automation::persist(&state);
     }
@@ -386,7 +388,7 @@ pub fn get_usb(core: State<'_, Core>) -> usb::UsbReport {
 /// Connected displays, and whether each could run sharper or faster than it does.
 #[tauri::command(async)]
 pub fn get_displays() -> Vec<display::Display> {
-    display::report(platform::display::displays())
+    display::report(platform::display::displays().unwrap_or_default())
 }
 
 /// What the laptop has and supports, read from the device itself.

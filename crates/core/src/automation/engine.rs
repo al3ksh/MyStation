@@ -4,7 +4,7 @@
 //! higher in the list wins each setting. A routine that restores puts back what it changed when it
 //! ends. An "At" time makes a routine instant: it runs at that moment and never over time.
 
-use chrono::NaiveDateTime;
+use chrono::{Duration, NaiveDateTime};
 use serde::{Deserialize, Serialize};
 
 use super::condition::last_moment;
@@ -36,6 +36,8 @@ pub struct AutomationState {
     pub requests: Vec<Request>,
     /// Routines whose conditions or actions changed since the last tick.
     pub edited: Vec<String>,
+    /// "At" routines whose moment came before their other conditions could be read.
+    pub waiting: Vec<String>,
 }
 
 /// Starting or stopping a routine by hand.
@@ -60,10 +62,13 @@ impl AutomationState {
     /// A routine whose conditions or actions changed starts over on the next tick.
     pub fn rules_changed(&mut self, now: NaiveDateTime, old: &[Routine], new: &[Routine]) {
         self.last_schedule = Some(now);
+        self.waiting.clear();
         for r in new {
-            if old.iter().any(|o| o.id == r.id && (o.conditions != r.conditions || o.actions != r.actions))
-                && !self.edited.contains(&r.id)
-            {
+            let Some(o) = old.iter().find(|o| o.id == r.id) else { continue };
+            if r.is_manual() && !o.is_manual() {
+                // It ran because its conditions held; from now on only ▶ starts it.
+                self.requests.push(Request::Stop(r.id.clone()));
+            } else if (o.conditions != r.conditions || o.actions != r.actions) && !self.edited.contains(&r.id) {
                 self.edited.push(r.id.clone());
             }
         }
@@ -98,11 +103,22 @@ pub struct Inputs {
     pub bluetooth: Option<Vec<String>>,
     /// The settings as they are; `None` where unknown, which is neither recorded nor restored.
     pub current: Actions,
+    /// The last unplugging Windows logged, for one that happened while the app wasn't ticking.
+    pub last_unplug: Option<NaiveDateTime>,
 }
 
 impl Inputs {
     pub fn at(now: NaiveDateTime, on_ac: bool) -> Self {
-        Self { now, on_ac, battery_pct: None, wifi: None, displays: None, bluetooth: None, current: Actions::default() }
+        Self {
+            now,
+            on_ac,
+            battery_pct: None,
+            wifi: None,
+            displays: None,
+            bluetooth: None,
+            current: Actions::default(),
+            last_unplug: None,
+        }
     }
 }
 
@@ -129,6 +145,35 @@ pub struct Run {
     pub id: String,
     pub changes: Vec<Change>,
     pub restored: bool,
+}
+
+/// Changes routines ordered that aren't written yet, oldest first: a BIOS write takes seconds, and
+/// until it lands the settings still read as before it.
+#[derive(Debug, Default)]
+pub struct Orders(std::collections::VecDeque<Actions>);
+
+impl Orders {
+    pub const fn new() -> Self {
+        Self(std::collections::VecDeque::new())
+    }
+
+    pub fn push(&mut self, runs: &[Run]) {
+        let mut set = Actions::default();
+        for &c in runs.iter().flat_map(|r| &r.changes) {
+            set.put(c);
+        }
+        self.0.push_back(set);
+    }
+
+    /// The oldest order is written, or failed.
+    pub fn finish(&mut self) {
+        self.0.pop_front();
+    }
+
+    /// The settings as they will be once everything ordered is written.
+    pub fn over(&self, current: &Actions) -> Actions {
+        self.0.iter().fold(current.clone(), |now, order| order.or(&now))
+    }
 }
 
 /// Drops entry `i`. A later entry that changed the same setting inherits what this one found, so
@@ -204,6 +249,9 @@ pub fn evaluate(state: &mut AutomationState, input: &Inputs, routines: &[Routine
         state.on_ac = Some(input.on_ac);
         state.ac_since = input.on_ac.then_some(now);
     }
+    // An unplugging between two ticks (asleep, or the app closed) broke the AC period too. Never
+    // later than now: the clock may have been set back.
+    state.ac_since = state.ac_since.map(|since| input.last_unplug.map_or(since, |u| since.max(u)).min(now));
     let readings = Readings {
         now,
         on_ac: input.on_ac,
@@ -288,6 +336,8 @@ pub fn evaluate(state: &mut AutomationState, input: &Inputs, routines: &[Routine
     let latest = routines.iter().filter_map(|r| moment(r, now)).max();
     match state.last_schedule {
         None => state.last_schedule = Some(now),
+        // Set back by more than the hour that repeats when summer time ends: count from here.
+        Some(last) if last - now > Duration::hours(2) => state.last_schedule = Some(now),
         Some(last) => {
             if let Some(latest) = latest
                 && latest > last
@@ -298,13 +348,19 @@ pub fn evaluate(state: &mut AutomationState, input: &Inputs, routines: &[Routine
         }
     }
 
+    // A later moment takes over from one still waiting for its other conditions.
+    let waiting = std::mem::take(&mut state.waiting);
     for (i, r) in routines.iter().enumerate() {
         if !r.enabled || r.is_manual() || state.adopting.contains(&r.id) {
             continue;
         }
         let holds = all_hold(&r.conditions, &readings);
         if r.is_instant() {
-            starting[i] = due.is_some() && moment(r, now) == due && holds == Some(true);
+            let came = if due.is_some() { moment(r, now) == due } else { waiting.contains(&r.id) };
+            starting[i] = came && holds == Some(true);
+            if came && holds.is_none() {
+                state.waiting.push(r.id.clone());
+            }
             continue;
         }
         match holds {
@@ -929,6 +985,7 @@ mod tests {
             adopting: vec!["bt".into()],
             requests: vec![Request::Start("focus".into()), Request::Stop("office".into())],
             edited: vec!["office".into()],
+            waiting: vec!["am".into()],
             active: vec![Active { id: "join".into(), before: thermal(ThermalMode::Quiet), set: thermal(ThermalMode::Cool) }],
         };
         save_state(&path, &s).unwrap();
@@ -1203,5 +1260,117 @@ mod tests {
             vec![restored("office", vec![Change::Thermal(ThermalMode::Optimized)])]
         );
         assert!(s.running.is_empty());
+    }
+
+    #[test]
+    fn at_waits_for_conditions_not_read_yet() {
+        let am = Routine {
+            conditions: vec![time(EVERY_DAY, "08:00"), wifi("Office", true)],
+            ..routine("am", power(true), battery(BatteryProfile::Home))
+        };
+        let rules = vec![am];
+        let mut s = seen(true, at(5, 7, 0));
+        // Its moment passed while the laptop was off, and Wi-Fi isn't read on the first tick.
+        assert_eq!(step(&mut s, true, at(5, 9, 0), &rules), vec![]);
+        assert_eq!(
+            evaluate(&mut s, &on_wifi(at(5, 9, 1), Some("Office")), &rules),
+            vec![run("am", vec![Change::Battery(BatteryProfile::Home)])]
+        );
+        assert_eq!(evaluate(&mut s, &on_wifi(at(5, 9, 2), Some("Office")), &rules), vec![]);
+        // Read, and not met: it doesn't run later on.
+        let mut t = seen(true, at(5, 7, 0));
+        step(&mut t, true, at(5, 9, 0), &rules);
+        assert_eq!(evaluate(&mut t, &on_wifi(at(5, 9, 1), None), &rules), vec![]);
+        assert_eq!(evaluate(&mut t, &on_wifi(at(5, 9, 2), Some("Office")), &rules), vec![]);
+    }
+
+    #[test]
+    fn a_later_moment_replaces_a_waiting_one() {
+        let rules = vec![
+            Routine {
+                conditions: vec![time(EVERY_DAY, "08:00"), wifi("Office", true)],
+                ..routine("am", power(true), battery(BatteryProfile::Home))
+            },
+            routine("noon", time(EVERY_DAY, "12:00"), battery(BatteryProfile::Campus)),
+        ];
+        let mut s = seen(true, at(5, 7, 0));
+        assert_eq!(step(&mut s, true, at(5, 8, 0), &rules), vec![]);
+        assert_eq!(step(&mut s, true, at(5, 12, 0), &rules), vec![run("noon", vec![Change::Battery(BatteryProfile::Campus)])]);
+        assert_eq!(evaluate(&mut s, &on_wifi(at(5, 12, 1), Some("Office")), &rules), vec![]);
+    }
+
+    #[test]
+    fn an_unplug_the_app_missed_restarts_the_long_ac_clock() {
+        let rules = vec![long_ac(3)];
+        let mut s = seen(true, at(5, 10, 0));
+        // Unplugged and plugged back in while asleep: both ticks around it saw AC.
+        let tick = Inputs { last_unplug: Some(at(7, 10, 0)), ..Inputs::at(at(8, 10, 0), true) };
+        assert_eq!(evaluate(&mut s, &tick, &rules), vec![]);
+        assert_eq!(s.ac_since, Some(at(7, 10, 0)));
+        // An older one changes nothing.
+        let mut t = seen(true, at(5, 10, 0));
+        let tick = Inputs { last_unplug: Some(at(4, 10, 0)), ..Inputs::at(at(8, 10, 0), true) };
+        assert_eq!(evaluate(&mut t, &tick, &rules).len(), 1);
+    }
+
+    #[test]
+    fn a_clock_set_back_does_not_silence_times() {
+        let rules = vec![routine("am", time(EVERY_DAY, "08:00"), battery(BatteryProfile::Campus))];
+        let mut s = seen(true, at(20, 9, 0));
+        assert_eq!(step(&mut s, true, at(5, 7, 0), &rules), vec![]);
+        assert_eq!(s.ac_since, Some(at(5, 7, 0)));
+        assert_eq!(step(&mut s, true, at(5, 8, 0), &rules).len(), 1);
+        // The hour that repeats when summer time ends doesn't run a time twice.
+        let night = vec![routine("night", time(EVERY_DAY, "02:30"), battery(BatteryProfile::Campus))];
+        let mut t = seen(true, at(25, 2, 0));
+        assert_eq!(step(&mut t, true, at(25, 2, 59), &night).len(), 1);
+        assert_eq!(step(&mut t, true, at(25, 2, 0), &night), vec![]);
+        assert_eq!(step(&mut t, true, at(25, 2, 31), &night), vec![]);
+    }
+
+    #[test]
+    fn a_running_routine_made_manual_stops() {
+        let old = vec![restoring("office", wifi("Office", true), thermal(ThermalMode::Quiet))];
+        let mut s = seen(true, at(5, 9, 0));
+        evaluate(&mut s, &wifi_now(at(5, 9, 0), Some("Office"), ThermalMode::Optimized), &old);
+        let new = vec![Routine { restore: true, ..manual("office", thermal(ThermalMode::Quiet)) }];
+        s.rules_changed(at(5, 9, 1), &old, &new);
+        assert_eq!(
+            evaluate(&mut s, &wifi_now(at(5, 9, 2), Some("Office"), ThermalMode::Quiet), &new),
+            vec![restored("office", vec![Change::Thermal(ThermalMode::Optimized)])]
+        );
+        assert!(s.running.is_empty());
+    }
+
+    #[test]
+    fn a_routine_stopped_before_its_write_lands_still_restores() {
+        let rules = vec![Routine { restore: true, ..manual("focus", thermal(ThermalMode::Quiet)) }];
+        let mut s = seen(true, at(5, 9, 0));
+        let mut orders = Orders::new();
+        // The BIOS keeps reading Optimized throughout: the write takes seconds.
+        let tick = |now, orders: &Orders| Inputs { current: orders.over(&now_at(ThermalMode::Optimized)), ..Inputs::at(now, true) };
+        s.request(Request::Start("focus".into()));
+        let runs = evaluate(&mut s, &tick(at(5, 9, 1), &orders), &rules);
+        orders.push(&runs);
+        s.request(Request::Stop("focus".into()));
+        assert_eq!(
+            evaluate(&mut s, &tick(at(5, 9, 2), &orders), &rules),
+            vec![restored("focus", vec![Change::Thermal(ThermalMode::Optimized)])]
+        );
+    }
+
+    #[test]
+    fn orders_show_the_settings_to_come_until_written() {
+        let now = now_at(ThermalMode::Optimized);
+        let mut orders = Orders::new();
+        orders.push(&[run("a", vec![Change::Thermal(ThermalMode::Quiet)]), run("b", vec![Change::Battery(BatteryProfile::Campus)])]);
+        orders.push(&[run("c", vec![Change::Thermal(ThermalMode::Cool)])]);
+        let seen = orders.over(&now);
+        assert_eq!((seen.thermal, seen.battery, seen.power_mode), (Some(ThermalMode::Cool), Some(BatteryProfile::Campus), now.power_mode));
+        orders.finish();
+        assert_eq!(orders.over(&now).battery, now.battery);
+        assert_eq!(orders.over(&now).thermal, Some(ThermalMode::Cool));
+        orders.finish();
+        assert_eq!(orders.over(&now), now);
     }
 }
