@@ -4,6 +4,11 @@ pub const TASK_NAME: &str = "MyStation";
 /// The task 0.4.0 and earlier registered, under the old product name.
 pub const LEGACY_TASK_NAME: &str = "MyPrecision";
 
+/// Whether a task exported by Task Scheduler runs: neither it nor its trigger is switched off.
+pub fn task_runs(xml: &str) -> bool {
+    !xml.contains("<Enabled>false</Enabled>")
+}
+
 fn escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
 }
@@ -85,6 +90,15 @@ mod tests {
     fn xml_escapes_path() {
         let x = task_xml(r"C:\Tools & Apps\<my>.exe", r"PC\DELL");
         assert!(x.contains(r"<Command>C:\Tools &amp; Apps\&lt;my&gt;.exe</Command>"));
+    }
+
+    #[test]
+    fn a_task_switched_off_does_not_run() {
+        let xml = task_xml("a", "b");
+        assert!(task_runs(&xml));
+        assert!(!task_runs(&xml.replace("<Enabled>true</Enabled>", "<Enabled>false</Enabled>")));
+        // Task Scheduler leaves out what is at its default.
+        assert!(task_runs(&xml.replace("<Enabled>true</Enabled>", "")));
     }
 
     #[test]

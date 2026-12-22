@@ -1,13 +1,13 @@
 //! Sensor thread. `Active` (a window is open): every sensor each second, streamed as
 //! `telemetry`. `Idle` (tray only): battery every 30 s. BIOS modes are read once at startup on a
-//! helper thread; after that only the app's own writes change them, and each write reads back.
+//! helper thread, again only if that failed; after that only the app's own writes change them.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use chrono::Local;
+use chrono::{DateTime, Local, NaiveDateTime};
 use mystation_core::automation::Inputs;
 use mystation_core::bluetooth::{self, BtDevice, LowBattery};
 use mystation_core::counters::{DriveInfo, drive_snapshots};
@@ -32,6 +32,13 @@ const IDLE_INTERVAL: Duration = Duration::from_secs(30);
 const LOAD_BASELINE: Duration = Duration::from_millis(250);
 /// Drive names and SMART temperatures change slowly; each read opens every drive.
 const DRIVE_INFO_INTERVAL: Duration = Duration::from_secs(10);
+/// Ticks further apart than this: the laptop slept, and what happened meanwhile is in the log.
+const SLEPT_MS: i64 = 120_000;
+/// Dell Command | Monitor's service can start minutes after the app at sign-in.
+const DCIM_ATTEMPTS: u32 = 10;
+/// Reads of the BIOS modes at startup, and the wait between them.
+const BIOS_ATTEMPTS: u32 = 3;
+const BIOS_RETRY: Duration = Duration::from_secs(30);
 
 pub fn spawn(app: AppHandle, rx: Receiver<PollMsg>) {
     std::thread::Builder::new()
@@ -55,8 +62,11 @@ struct Poller {
     adapter_w: Option<u32>,
     cpu_prev: CpuTimes,
     last_slow: Option<Instant>,
-    bios_read: bool,
-    bios_busy: Arc<AtomicBool>,
+    dcim_attempts: u32,
+    /// The BIOS modes are read, or won't be: until then routines can't know what they change.
+    bios_ready: Arc<AtomicBool>,
+    /// The design capacity last read: the class it comes from sometimes fails for one tick.
+    design_mwh: u32,
     low_peripherals: LowBattery,
     source: SourceWatch,
     /// Routine inputs read on the slow tick; `None` until the first read.
@@ -67,6 +77,12 @@ struct Poller {
     on_ac: Option<bool>,
     /// The time on battery if the app starts unplugged, from the event log.
     startup_stint: BatteryStint,
+    /// The last unplugging in the log.
+    last_unplug: Option<NaiveDateTime>,
+    /// Wall clock of the last tick.
+    last_tick_ms: i64,
+    /// Reads of the log still to do: Windows can log a change some seconds after a boot or wake.
+    log_reads: u32,
 }
 
 impl Poller {
@@ -77,10 +93,13 @@ impl Poller {
             s.availability.wmi = wmi.is_some();
             s.availability.dcm = dcm;
         });
-        let newest = newest_power_source_event();
+        let events = power_source_events();
         let now = Local::now().timestamp_millis();
         Self {
-            startup_stint: power_source::current_stint(newest.as_ref(), now - platform::uptime_ms()),
+            startup_stint: power_source::current_stint(events.first(), now - platform::uptime_ms()),
+            last_unplug: last_unplug(&events),
+            last_tick_ms: now,
+            log_reads: 2,
             on_ac: None,
             app,
             wmi,
@@ -94,8 +113,9 @@ impl Poller {
             adapter_w: None,
             cpu_prev: platform::cpu_times(),
             last_slow: None,
-            bios_read: false,
-            bios_busy: Arc::default(),
+            dcim_attempts: 0,
+            bios_ready: Arc::default(),
+            design_mwh: 0,
             low_peripherals: LowBattery::default(),
             source: SourceWatch::default(),
             wifi: None,
@@ -106,6 +126,7 @@ impl Poller {
 
     fn run(mut self, rx: Receiver<PollMsg>) {
         let mut mode = PollMode::Idle;
+        self.spawn_bios_read();
         loop {
             self.tick(mode);
             let interval = if mode == PollMode::Active { ACTIVE_INTERVAL } else { IDLE_INTERVAL };
@@ -140,29 +161,70 @@ impl Poller {
     }
 
     fn tick(&mut self, mode: PollMode) {
-        let raw = self.wmi.as_ref().and_then(WmiReaders::battery);
+        let now_ms = Local::now().timestamp_millis();
+        let slept = now_ms - self.last_tick_ms > SLEPT_MS;
+        self.last_tick_ms = now_ms;
+        let slow = slept || self.last_slow.is_none_or(|t| t.elapsed() >= IDLE_INTERVAL);
+        if slept {
+            self.log_reads = 2;
+        }
+        let events = (slow && self.log_reads > 0).then(|| {
+            self.log_reads -= 1;
+            power_source_events()
+        });
+        if let Some(events) = &events {
+            self.last_unplug = last_unplug(events).or(self.last_unplug);
+        }
+        let mut raw = self.battery();
+        if slow {
+            self.reconnect(raw.is_none());
+            raw = raw.or_else(|| self.battery());
+        }
         if let Some(r) = &raw {
             let inputs = Inputs {
                 battery_pct: battery_from_raw(r).percent,
                 wifi: self.wifi.clone(),
                 displays: self.displays,
                 bluetooth: self.bt_connected.clone(),
+                last_unplug: self.last_unplug,
                 ..Inputs::at(Local::now().naive_local(), r.power_online)
             };
-            let routed = crate::automation::tick(&self.app, inputs);
+            let ready = self.bios_ready.load(Ordering::Acquire);
+            let routed = ready && crate::automation::tick(&self.app, inputs);
             self.follow_source(r.power_online, routed);
             self.track_battery(r);
+            if let Some(events) = &events {
+                self.correct_stint(events);
+            }
         }
         if mode == PollMode::Active {
             self.sample_telemetry(raw.as_ref());
         }
-        if self.last_slow.is_none_or(|t| t.elapsed() >= IDLE_INTERVAL) {
+        if slow {
             self.last_slow = Some(Instant::now());
             self.slow_tick(raw.as_ref());
         }
-        if bios_due(self.bios_read) {
-            self.bios_read = true;
-            self.spawn_bios_refresh();
+    }
+
+    fn battery(&mut self) -> Option<BatteryRaw> {
+        let mut raw = self.wmi.as_ref().and_then(WmiReaders::battery)?;
+        if raw.design_mwh == 0 {
+            raw.design_mwh = self.design_mwh;
+        }
+        self.design_mwh = raw.design_mwh;
+        Some(raw)
+    }
+
+    /// At sign-in WMI may not be up yet, and a restart of its service breaks a live connection.
+    fn reconnect(&mut self, no_battery: bool) {
+        if no_battery {
+            self.wmi = WmiReaders::new().ok();
+        } else if let Some(wmi) = &mut self.wmi
+            && !wmi.dcm_available()
+            && self.dcim_attempts < DCIM_ATTEMPTS
+        {
+            self.dcim_attempts += 1;
+            wmi.connect_dcim();
         }
     }
 
@@ -227,18 +289,23 @@ impl Poller {
         self.bt_connected = Some(bluetooth::names(&nodes, true));
         let peripherals = bluetooth::devices(nodes);
         self.wifi = platform::wifi::current_ssid();
-        let external = platform::display::displays().iter().filter(|d| d.connection != Connection::Internal).count();
-        self.displays = Some(external as u32);
+        self.displays = platform::display::displays()
+            .map(|all| all.iter().filter(|d| d.connection != Connection::Internal).count() as u32);
         for d in self.low_peripherals.check(&peripherals) {
             self.warn_low(d);
         }
+        let wmi = self.wmi.is_some();
+        let dcm = self.wmi.as_ref().is_some_and(WmiReaders::dcm_available);
         let after = core.update(|s| {
             s.battery = battery;
+            s.availability.wmi = wmi;
+            s.availability.dcm = dcm;
             s.availability.optimizer_running = optimizer_running;
             s.peripherals = peripherals;
             s.power_mode = power_mode;
             s.energy_saver = energy_saver;
         });
+        crate::tray::refresh(&self.app, &after, None);
         if after.availability != before.availability
             || after.peripherals != before.peripherals
             || after.power_mode != before.power_mode
@@ -282,6 +349,17 @@ impl Poller {
         }
     }
 
+    /// A charge while the laptop slept started a new stint that no tick saw.
+    fn correct_stint(&self, events: &[PowerSourceEvent]) {
+        let core = self.app.state::<Core>();
+        let Some(known) = core.state().on_battery_since else { return };
+        let stint = power_source::stint_after_gap(known, events.first());
+        if stint != known {
+            let state = core.update(|s| s.on_battery_since = Some(stint));
+            let _ = self.app.emit("state-changed", &state);
+        }
+    }
+
     fn warn_low(&self, d: &BtDevice) {
         let body = format!("{}% left. Charge it soon.", d.battery_pct);
         if let Err(e) = self.app.notification().builder().title(format!("{} is running low", d.name)).body(body).show() {
@@ -291,36 +369,47 @@ impl Poller {
 
     /// Reads the BIOS modes off the poller thread: the cctk process takes ~7 s, which would
     /// otherwise freeze the 1 s telemetry stream.
-    fn spawn_bios_refresh(&self) {
-        if self.bios_busy.swap(true, Ordering::AcqRel) {
-            return;
-        }
+    fn spawn_bios_read(&self) {
         let app = self.app.clone();
-        let busy = self.bios_busy.clone();
+        let ready = self.bios_ready.clone();
         std::thread::spawn(move || {
             let core = app.state::<Core>();
-            let before = core.state();
-            let after = core.refresh_bios();
-            crate::tray::refresh(&app, &after, None);
-            if after.active_profile != before.active_profile || after.thermal != before.thermal {
-                let _ = app.emit("state-changed", &after);
+            if core.cctk.is_some() {
+                for attempt in 1.. {
+                    let before = core.state();
+                    let after = core.refresh_bios();
+                    crate::tray::refresh(&app, &after, None);
+                    if after.active_profile != before.active_profile || after.thermal != before.thermal {
+                        let _ = app.emit("state-changed", &after);
+                    }
+                    if !bios_retry(attempt, after.charge.is_some() || after.thermal.is_some()) {
+                        break;
+                    }
+                    std::thread::sleep(BIOS_RETRY);
+                }
             }
-            busy.store(false, Ordering::Release);
+            ready.store(true, Ordering::Release);
+            core.wake_poller();
         });
     }
 }
 
-/// The last plug-in or unplug; `None` if the log can't be read.
-fn newest_power_source_event() -> Option<PowerSourceEvent> {
+/// The latest plug-ins and unplugs, newest first; empty if the log can't be read.
+fn power_source_events() -> Vec<PowerSourceEvent> {
     let xpath = format!("*[System[Provider[@Name='{POWER_PROVIDER}'] and (EventID={POWER_SOURCE_EVENT})]]");
-    let events = platform::event_log::query("System", &xpath, 1).unwrap_or_default();
-    events.iter().find_map(|xml| power_source::power_source_event(xml))
+    let events = platform::event_log::query("System", &xpath, 20).unwrap_or_default();
+    events.iter().filter_map(|xml| power_source::power_source_event(xml)).collect()
+}
+
+fn last_unplug(events: &[PowerSourceEvent]) -> Option<NaiveDateTime> {
+    let at_ms = events.iter().find(|e| !e.ac_online)?.at_ms;
+    DateTime::from_timestamp_millis(at_ms).map(|t| t.with_timezone(&Local).naive_local())
 }
 
 /// cctk reads go through Dell's SMBIOS calls, which freeze every core for milliseconds at a time
-/// over several seconds: the touchpad lags. So the poller reads once and never polls.
-fn bios_due(read_before: bool) -> bool {
-    !read_before
+/// over several seconds: the touchpad lags. So a read is repeated only if it brought nothing.
+fn bios_retry(attempt: u32, read: bool) -> bool {
+    !read && attempt < BIOS_ATTEMPTS
 }
 
 #[cfg(test)]
@@ -328,13 +417,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bios_is_read_once_at_startup() {
-        assert!(bios_due(false));
+    fn bios_is_never_re_read_once_read() {
+        // A cctk read stalls every core for seconds (Dell SMIs), which lags the touchpad.
+        assert!(!bios_retry(1, true));
     }
 
     #[test]
-    fn bios_is_never_re_read_by_the_poller() {
-        // A cctk read stalls every core for seconds (Dell SMIs), which lags the touchpad.
-        assert!(!bios_due(true));
+    fn a_failed_bios_read_is_repeated_a_few_times() {
+        assert!(bios_retry(1, false));
+        assert!(bios_retry(2, false));
+        assert!(!bios_retry(3, false));
+    }
+
+    #[test]
+    fn last_unplug_skips_newer_plug_ins() {
+        let event = |at_ms, ac_online| PowerSourceEvent { at_ms, ac_online, pct: None };
+        let local = |ms| DateTime::from_timestamp_millis(ms).unwrap().with_timezone(&Local).naive_local();
+        assert_eq!(last_unplug(&[event(9000, true), event(5000, false), event(1000, false)]), Some(local(5000)));
+        assert_eq!(last_unplug(&[event(9000, true)]), None);
     }
 }

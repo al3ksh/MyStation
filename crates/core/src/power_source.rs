@@ -48,6 +48,19 @@ pub fn current_stint(newest: Option<&PowerSourceEvent>, boot_ms: i64) -> Battery
     }
 }
 
+/// The stint after a gap in which the app didn't run (asleep): a charge that began and ended in
+/// there started a new one, which only the log knows.
+pub fn stint_after_gap(known: BatteryStint, newest: Option<&PowerSourceEvent>) -> BatteryStint {
+    /// The app notices an unplug a little after Windows logs it; that is still the same one.
+    const SAME_MS: i64 = 60_000;
+    match newest {
+        Some(e) if !e.ac_online && e.at_ms > known.since_ms + SAME_MS => {
+            BatteryStint { since_ms: e.at_ms, since_pct: e.pct }
+        }
+        _ => known,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,5 +103,17 @@ mod tests {
         // The log's last word is a plug in: the unplug happened while off.
         assert_eq!(current_stint(Some(&change(50 * MIN, true)), 10 * MIN), stint);
         assert_eq!(current_stint(None, 10 * MIN), stint);
+    }
+
+    #[test]
+    fn a_charge_while_asleep_starts_a_new_stint() {
+        let known = BatteryStint { since_ms: 10 * MIN, since_pct: Some(90.0) };
+        let new = BatteryStint { since_ms: 50 * MIN, since_pct: Some(80.0) };
+        assert_eq!(stint_after_gap(known, Some(&change(50 * MIN, false))), new);
+        // The unplug it already knows, logged as the app noticed it.
+        assert_eq!(stint_after_gap(known, Some(&change(10 * MIN + 900, false))), known);
+        assert_eq!(stint_after_gap(known, Some(&change(9 * MIN, false))), known);
+        assert_eq!(stint_after_gap(known, Some(&change(50 * MIN, true))), known);
+        assert_eq!(stint_after_gap(known, None), known);
     }
 }

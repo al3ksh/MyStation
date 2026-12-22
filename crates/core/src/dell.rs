@@ -150,7 +150,7 @@ impl<R: CctkRunner> Cctk<R> {
     }
 
     /// Writes `cfg`; exit code 0 means the BIOS accepted it. No read-back: a cctk spawn costs
-    /// ~7 s, and the poller re-reads the BIOS every 30 s anyway.
+    /// ~7 s, and stalls every core while it runs.
     pub fn set_charge_cfg(&self, cfg: ChargeCfg) -> Result<ChargeCfg, DellError> {
         if let ChargeCfg::Custom { start, stop } = cfg {
             validate_custom(start, stop)?;

@@ -1,6 +1,6 @@
 //! The Wi-Fi network the laptop is on and the networks it has saved, through the WLAN API.
 //! Reading the SSID needs location access for desktop apps on Windows 11 24H2; without it the
-//! network reads as none.
+//! network is unknown.
 
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::NetworkManagement::WiFi::{
@@ -20,11 +20,12 @@ impl Client {
         (status == 0).then_some(Self(handle))
     }
 
-    fn interfaces(&self) -> Vec<WLAN_INTERFACE_INFO> {
+    /// `None` when Windows couldn't list them.
+    fn interfaces(&self) -> Option<Vec<WLAN_INTERFACE_INFO>> {
         let mut list: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
         // SAFETY: the handle is open; the list is freed below.
         if unsafe { WlanEnumInterfaces(self.0, None, &mut list) } != 0 || list.is_null() {
-            return Vec::new();
+            return None;
         }
         // SAFETY: the API returns `dwNumberOfItems` entries laid out after the header.
         let out = unsafe {
@@ -33,7 +34,7 @@ impl Client {
         };
         // SAFETY: allocated by the WLAN API.
         unsafe { WlanFreeMemory(list as _) };
-        out
+        Some(out)
     }
 }
 
@@ -49,16 +50,19 @@ fn wide(s: &[u16]) -> String {
     String::from_utf16_lossy(&s[..end])
 }
 
-/// `Some(None)`: not on Wi-Fi. `None`: the WLAN service can't be reached, so nothing is known.
+/// `Some(None)`: not on Wi-Fi. `None`: unknown, as the WLAN service can't be reached or won't name
+/// the network.
 pub fn current_ssid() -> Option<Option<String>> {
     let client = Client::open()?;
-    for i in client.interfaces().iter().filter(|i| i.isState == wlan_interface_state_connected) {
+    let mut unnamed = false;
+    for i in client.interfaces()?.iter().filter(|i| i.isState == wlan_interface_state_connected) {
         let (mut size, mut data) = (0u32, std::ptr::null_mut());
         // SAFETY: valid out-pointers; the data is freed below.
         let status = unsafe {
             WlanQueryInterface(client.0, &i.InterfaceGuid, wlan_intf_opcode_current_connection, None, &mut size, &mut data, None)
         };
         if status != 0 || data.is_null() {
+            unnamed = true;
             continue;
         }
         // SAFETY: this opcode returns a `WLAN_CONNECTION_ATTRIBUTES`.
@@ -74,14 +78,14 @@ pub fn current_ssid() -> Option<Option<String>> {
             return Some(Some(ssid));
         }
     }
-    Some(None)
+    if unnamed { None } else { Some(None) }
 }
 
 /// Saved network profiles, sorted. A profile is usually named after its network.
 pub fn saved_networks() -> Vec<String> {
     let Some(client) = Client::open() else { return Vec::new() };
     let mut out = Vec::new();
-    for i in client.interfaces() {
+    for i in client.interfaces().unwrap_or_default() {
         let mut list: *mut WLAN_PROFILE_INFO_LIST = std::ptr::null_mut();
         // SAFETY: the handle is open; the list is freed below.
         if unsafe { WlanGetProfileList(client.0, &i.InterfaceGuid, None, &mut list) } != 0 || list.is_null() {

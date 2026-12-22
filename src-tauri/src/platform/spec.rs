@@ -334,7 +334,7 @@ pub fn spec(info: &DeviceInfo) -> Spec {
         memory: super::smbios::memory(),
         graphics: graphics(&devices, &links),
         storage: storage(&devices, &links),
-        panel: spec::panel(&super::display::displays()),
+        panel: spec::panel(&super::display::displays().unwrap_or_default()),
         wifi: wifi(&devices),
         bluetooth: bluetooth(),
         thunderbolt: thunderbolt(&devices),

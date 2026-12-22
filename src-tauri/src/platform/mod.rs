@@ -58,6 +58,13 @@ impl WmiReaders {
         Ok(Self { root_wmi, dcim })
     }
 
+    /// Tries Dell Command | Monitor again: at sign-in its service can start after the app.
+    pub fn connect_dcim(&mut self) {
+        if self.dcim.is_none() {
+            self.dcim = WMIConnection::with_namespace_path(r"ROOT\DCIM\SYSMAN").ok();
+        }
+    }
+
     pub fn dcm_available(&self) -> bool {
         self.dcim.is_some()
     }

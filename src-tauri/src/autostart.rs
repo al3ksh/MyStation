@@ -7,7 +7,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use mystation_core::autostart::{LEGACY_TASK_NAME, TASK_NAME, task_xml};
+use mystation_core::autostart::{LEGACY_TASK_NAME, TASK_NAME, task_runs, task_xml};
 
 use crate::platform::CREATE_NO_WINDOW;
 
@@ -84,8 +84,10 @@ pub fn migrate_legacy() {
     }
 }
 
+/// The task exists and isn't switched off in Task Scheduler.
 pub fn is_enabled() -> bool {
-    schtasks(&["/Query", "/TN", TASK_NAME]).is_ok_and(|o| o.status.success())
+    schtasks(&["/Query", "/TN", TASK_NAME, "/XML"])
+        .is_ok_and(|o| o.status.success() && task_runs(&crate::platform::console::decode_oem(&o.stdout)))
 }
 
 #[cfg(test)]
