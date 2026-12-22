@@ -3,7 +3,7 @@
 Each release's section becomes its GitHub Release notes. `npm run release`
 refuses to publish a version that has no section here.
 
-## Unreleased
+## 1.0.0 — 2026-12-22
 
 - Routines are dependable. A set time that passed while the laptop was off
   now waits for the Wi-Fi and the other conditions to be known instead of being
