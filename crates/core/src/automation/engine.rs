@@ -38,6 +38,8 @@ pub struct AutomationState {
     pub edited: Vec<String>,
     /// "At" routines whose moment came before their other conditions could be read.
     pub waiting: Vec<String>,
+    /// Changes ordered and not written yet. Kept across restarts, which can cut a write off.
+    pub orders: Orders,
 }
 
 /// Starting or stopping a routine by hand.
@@ -76,6 +78,14 @@ impl AutomationState {
 
     pub fn request(&mut self, request: Request) {
         self.requests.push(request);
+    }
+
+    /// What a restart kept from being written, as one order to carry out now.
+    pub fn resume(&mut self) -> Vec<Change> {
+        let set = self.orders.over(&Actions::default());
+        let changes: Vec<Change> = (0..SLOTS).filter_map(|slot| set.get(slot)).collect();
+        self.orders = Orders(if changes.is_empty() { Default::default() } else { [set].into() });
+        changes
     }
 }
 
@@ -149,14 +159,10 @@ pub struct Run {
 
 /// Changes routines ordered that aren't written yet, oldest first: a BIOS write takes seconds, and
 /// until it lands the settings still read as before it.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Orders(std::collections::VecDeque<Actions>);
 
 impl Orders {
-    pub const fn new() -> Self {
-        Self(std::collections::VecDeque::new())
-    }
-
     pub fn push(&mut self, runs: &[Run]) {
         let mut set = Actions::default();
         for &c in runs.iter().flat_map(|r| &r.changes) {
@@ -987,6 +993,7 @@ mod tests {
             edited: vec!["office".into()],
             waiting: vec!["am".into()],
             active: vec![Active { id: "join".into(), before: thermal(ThermalMode::Quiet), set: thermal(ThermalMode::Cool) }],
+            orders: Orders([thermal(ThermalMode::Quiet)].into()),
         };
         save_state(&path, &s).unwrap();
         assert_eq!(load_state(&path), s);
@@ -1346,7 +1353,7 @@ mod tests {
     fn a_routine_stopped_before_its_write_lands_still_restores() {
         let rules = vec![Routine { restore: true, ..manual("focus", thermal(ThermalMode::Quiet)) }];
         let mut s = seen(true, at(5, 9, 0));
-        let mut orders = Orders::new();
+        let mut orders = Orders::default();
         // The BIOS keeps reading Optimized throughout: the write takes seconds.
         let tick = |now, orders: &Orders| Inputs { current: orders.over(&now_at(ThermalMode::Optimized)), ..Inputs::at(now, true) };
         s.request(Request::Start("focus".into()));
@@ -1360,9 +1367,48 @@ mod tests {
     }
 
     #[test]
+    fn a_routine_running_through_a_restart_still_restores() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("automation.json");
+        let rules = vec![Routine { restore: true, ..manual("focus", thermal(ThermalMode::Quiet)) }];
+        let tick = |now, mode| Inputs { current: now_at(mode), ..Inputs::at(now, true) };
+        let mut s = seen(true, at(5, 9, 0));
+        s.request(Request::Start("focus".into()));
+        evaluate(&mut s, &tick(at(5, 9, 1), ThermalMode::Optimized), &rules);
+        save_state(&path, &s).unwrap();
+
+        let mut s = load_state(&path);
+        assert_eq!(evaluate(&mut s, &tick(at(5, 9, 10), ThermalMode::Quiet), &rules), vec![]);
+        assert_eq!(s.running, vec!["focus".to_string()]);
+        s.request(Request::Stop("focus".into()));
+        assert_eq!(
+            evaluate(&mut s, &tick(at(5, 9, 11), ThermalMode::Quiet), &rules),
+            vec![restored("focus", vec![Change::Thermal(ThermalMode::Optimized)])]
+        );
+    }
+
+    #[test]
+    fn a_write_cut_off_by_a_restart_is_carried_out_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("automation.json");
+        let mut s = seen(true, at(5, 9, 0));
+        s.orders.push(&[run("a", vec![Change::Thermal(ThermalMode::Quiet), Change::Battery(BatteryProfile::Campus)])]);
+        s.orders.push(&[restored("a", vec![Change::Thermal(ThermalMode::Optimized)])]);
+        save_state(&path, &s).unwrap();
+
+        let mut s = load_state(&path);
+        assert_eq!(s.resume(), vec![Change::Thermal(ThermalMode::Optimized), Change::Battery(BatteryProfile::Campus)]);
+        // Another restart before it is written repeats it; once written, nothing is left.
+        assert_eq!(s.clone().resume().len(), 2);
+        s.orders.finish();
+        assert_eq!(s.resume(), vec![]);
+        assert_eq!(s.orders, Orders::default());
+    }
+
+    #[test]
     fn orders_show_the_settings_to_come_until_written() {
         let now = now_at(ThermalMode::Optimized);
-        let mut orders = Orders::new();
+        let mut orders = Orders::default();
         orders.push(&[run("a", vec![Change::Thermal(ThermalMode::Quiet)]), run("b", vec![Change::Battery(BatteryProfile::Campus)])]);
         orders.push(&[run("c", vec![Change::Thermal(ThermalMode::Cool)])]);
         let seen = orders.over(&now);

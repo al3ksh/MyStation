@@ -10,7 +10,8 @@ refuses to publish a version that has no section here.
   skipped, routines keep working while a BIOS change is being written, and
   setting the clock back doesn't silence them. "Days on AC" starts over also
   when you unplug the laptop while it sleeps. A Wi-Fi network or display that
-  Windows can't report for a moment no longer counts as disconnected.
+  Windows can't report for a moment no longer counts as disconnected. A change
+  that shutting down cuts off is finished after the next start.
 - After sign-in, the battery, BIOS modes and Dell sensors appear on their own
   when Windows or Dell's services are slow to start; before, they could stay
   empty until you restarted the app.

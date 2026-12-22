@@ -2,9 +2,10 @@
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Sender, channel};
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use mystation_core::automation::{Actions, Change, Inputs, Orders, Routine, Run, evaluate, save_state};
+use mystation_core::automation::{Actions, Change, Inputs, Routine, Run, evaluate, save_state};
 use mystation_core::dell::ThermalMode;
 use mystation_core::power_mode::PowerMode;
 use mystation_core::profile::{ActiveProfile, BatteryProfile};
@@ -33,9 +34,6 @@ struct Job {
     routines: Vec<Routine>,
 }
 
-/// Changes sent to the writer and not written yet.
-static ORDERS: Mutex<Orders> = Mutex::new(Orders::new());
-
 /// The one thread that writes, in the order the ticks decided: writes neither overlap nor overtake.
 fn writer(app: &AppHandle) -> &'static Sender<Job> {
     static WRITER: OnceLock<Sender<Job>> = OnceLock::new();
@@ -45,19 +43,19 @@ fn writer(app: &AppHandle) -> &'static Sender<Job> {
         std::thread::spawn(move || {
             for job in rx {
                 write(&app, &job);
-                ORDERS.lock_ok().finish();
+                let core = app.state::<Core>();
+                let mut state = core.automation.lock_ok();
+                state.orders.finish();
+                persist(&state);
             }
         });
         tx
     })
 }
 
-/// The settings routines record and compare against, counting what is ordered but not written yet.
 fn settings(core: &Core) -> Actions {
-    // Locked across the read, so an order can't finish in between and be missed by both.
-    let orders = ORDERS.lock_ok();
     let now = core.state();
-    orders.over(&Actions {
+    Actions {
         thermal: now.thermal,
         // A custom profile is no known one.
         battery: match now.active_profile {
@@ -65,39 +63,49 @@ fn settings(core: &Core) -> Actions {
             _ => None,
         },
         power_mode: now.power_mode,
-    })
+    }
 }
 
 /// One engine step. Writes run on the writer thread: cctk takes seconds. True when a routine
 /// sets the Windows power mode itself.
 pub fn tick(app: &AppHandle, mut inputs: Inputs) -> bool {
+    static RESUMED: AtomicBool = AtomicBool::new(false);
     let core = app.state::<Core>();
-    inputs.current = settings(&core);
-    let (runs, status, routines) = {
+    let (cut_off, runs, status, routines) = {
         // Read under the engine's lock, as `set_routines` saves under it: never old routines with
         // a state that knows the new ones.
         let mut state = core.automation.lock_ok();
         let routines = core.config.lock_ok().routines.clone();
         let before = state.clone();
+        let cut_off = if RESUMED.swap(true, Ordering::Relaxed) { Vec::new() } else { state.resume() };
+        // What routines record and compare against counts what is ordered but not written yet. Read
+        // under the lock, so an order can't finish in between and be missed by both.
+        inputs.current = state.orders.over(&settings(&core));
         let runs = evaluate(&mut state, &inputs, &routines);
+        if !runs.is_empty() {
+            state.orders.push(&runs);
+        }
         if *state != before {
             persist(&state);
         }
         let status = (state.running != before.running).then(|| RoutineStatus { running: state.running.clone() });
-        (runs, status, routines)
+        (cut_off, runs, status, routines)
     };
     // Routines can end without changing anything, so the page learns it here, not from the runs.
     if let Some(status) = status {
         let _ = app.emit("routine-status", &status);
     }
-    if runs.is_empty() {
-        return false;
+    // Left over from before the restart: which routines ordered it no longer matters.
+    let cut_off = (!cut_off.is_empty()).then(|| Run { id: String::new(), changes: cut_off, restored: true });
+    let mut power_mode = false;
+    for (runs, routines) in [(Vec::from_iter(cut_off), Vec::new()), (runs, routines)] {
+        if !runs.is_empty() {
+            power_mode |= sets_power_mode(&runs);
+            // The writer lives as long as the app.
+            let _ = writer(app).send(Job { runs, routines });
+        }
     }
-    let sets_power_mode = sets_power_mode(&runs);
-    ORDERS.lock_ok().push(&runs);
-    // The writer lives as long as the app.
-    let _ = writer(app).send(Job { runs, routines });
-    sets_power_mode
+    power_mode
 }
 
 fn sets_power_mode(runs: &[Run]) -> bool {
