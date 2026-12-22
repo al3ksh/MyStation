@@ -205,6 +205,6 @@
   }
 
   .hot {
-    color: #ff99a4;
+    color: var(--danger);
   }
 </style>

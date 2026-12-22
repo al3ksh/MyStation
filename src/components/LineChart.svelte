@@ -4,13 +4,16 @@
 
   interface Props {
     samples: Point[]
-    minutes: number
+    /** The span up to now; or `from` and `to`. */
+    minutes?: number
+    from?: number
+    to?: number
     unit: string
     min?: number
     max?: number
   }
 
-  let { samples, minutes, unit, min, max }: Props = $props()
+  let { samples, minutes = 30, from, to, unit, min, max }: Props = $props()
 
   const HEIGHT = 120
   let canvas: HTMLCanvasElement
@@ -41,8 +44,8 @@
     }
 
     if (!values.length) return
-    const tMax = Date.now()
-    const tMin = tMax - minutes * 60_000
+    const tMax = to ?? Date.now()
+    const tMin = from ?? tMax - minutes * 60_000
     const lo = Number.isFinite(vMin) ? vMin : 0
     const hi = Number.isFinite(vMax) && vMax > lo ? vMax : lo + 1
     ctx.strokeStyle = style.getPropertyValue('--accent')

@@ -118,6 +118,8 @@ describe('routineProblem', () => {
       routineProblem(routine({ actions: { thermal: null, battery: null, powerMode: null }, notify: true })),
     ).toBeNull()
     expect(routineProblem(routine())).toBeNull()
+    const never = [{ kind: 'power', plugged: false }, { kind: 'longAc', days: 3 }] as const
+    expect(routineProblem(routine({ conditions: [...never] }))).toBe("Days on AC never pass while on battery")
   })
 })
 

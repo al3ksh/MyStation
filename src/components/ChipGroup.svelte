@@ -13,17 +13,18 @@
     options: Option[]
     /** The pressed option, or several when the group picks many (days). */
     value: string | null | string[]
+    disabled?: boolean
     onpick: (value: string) => void
   }
 
-  let { label, options, value, onpick }: Props = $props()
+  let { label, options, value, disabled = false, onpick }: Props = $props()
 
   const pressed = (v: string) => (Array.isArray(value) ? value.includes(v) : value === v)
 </script>
 
 <div class="chips" role="group" aria-label={label}>
   {#each options as o (o.value)}
-    <button type="button" class="chip" aria-pressed={pressed(o.value)} onclick={() => onpick(o.value)}>
+    <button type="button" class="chip" {disabled} aria-pressed={pressed(o.value)} onclick={() => onpick(o.value)}>
       {#if o.icon}<Icon name={o.icon} />{/if}
       {o.label}
     </button>
@@ -52,7 +53,11 @@
     cursor: default;
   }
 
-  .chip:hover {
+  .chip:disabled {
+    opacity: 0.5;
+  }
+
+  .chip:hover:not(:disabled) {
     background: var(--surface-hover);
   }
 

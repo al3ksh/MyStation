@@ -1,37 +1,41 @@
 <script lang="ts" module>
   import type { BiosGroup, BiosSetting } from '../../lib/types'
 
-  // A read costs several seconds, so it survives switching sections.
-  let cache: BiosSetting[] | null = null
+  // A read costs several seconds, so it and what is running survive switching sections.
+  let settings = $state<BiosSetting[] | null>(null)
+  let loadError = $state<string | null>(null)
+  let loading = $state(false)
+  /** Key of the setting being written. */
+  let writing = $state<string | null>(null)
 
   /** Drops the cached read; tests start each case fresh. */
   export function forget() {
-    cache = null
+    settings = loadError = writing = null
+    loading = false
   }
+
+  /** More choices than this go in a list instead of chips. */
+  const MAX_CHIPS = 4
 
   const GROUPS: BiosGroup[] = ['Keyboard', 'Power', 'Devices', 'Startup']
 </script>
 
 <script lang="ts">
   import { onMount } from 'svelte'
+  import ChipGroup from '../../components/ChipGroup.svelte'
   import Icon from '../../components/Icon.svelte'
   import Switch from '../../components/Switch.svelte'
   import { api } from '../../lib/api'
   import { errorText, toasts } from '../../lib/toasts.svelte'
 
-  let settings = $state<BiosSetting[] | null>(cache)
-  let loadError = $state<string | null>(null)
-  let loading = $state(false)
   /** The change waiting for the user's confirmation. */
   let pending = $state<{ setting: BiosSetting; value: string } | null>(null)
-  /** Key of the setting being written. */
-  let writing = $state<string | null>(null)
 
   async function load() {
     loading = true
     loadError = null
     try {
-      settings = cache = await api.getBiosSettings()
+      settings = await api.getBiosSettings()
     } catch (e) {
       if (!settings) loadError = errorText(e)
       else toasts.push(errorText(e))
@@ -41,7 +45,7 @@
   }
 
   onMount(() => {
-    if (!settings) load()
+    if (!settings && !loading) load()
   })
 
   function shown(s: BiosSetting, value: string | null): string {
@@ -80,20 +84,46 @@
     return Array.from({ length: max - min + 1 }, (_, i) => String(min + i))
   }
 
-  function focus(el: HTMLElement) {
-    el.focus()
+  /** Holds the focus inside the dialog, first on its last button (Cancel), and gives it back after. */
+  function modal(el: HTMLElement) {
+    const opener = document.activeElement
+    const buttons = () => [...el.querySelectorAll('button')]
+    buttons().at(-1)?.focus()
+    function onkeydown(e: KeyboardEvent) {
+      if (e.key === 'Escape') pending = null
+      if (e.key !== 'Tab') return
+      e.preventDefault()
+      const all = buttons()
+      const at = all.indexOf(document.activeElement as HTMLButtonElement)
+      all[(at + (e.shiftKey ? -1 : 1) + all.length) % all.length].focus()
+    }
+    window.addEventListener('keydown', onkeydown)
+    return {
+      destroy() {
+        window.removeEventListener('keydown', onkeydown)
+        if (opener instanceof HTMLElement) opener.focus()
+      },
+    }
   }
 </script>
 
 {#snippet control(s: BiosSetting)}
   {@const busy = writing !== null}
-  {#if s.kind === 'toggle'}
+  {#if s.kind === 'toggle' && s.value !== 'Enabled' && s.value !== 'Disabled'}
+    <span class="secondary">{shown(s, s.value)}</span>
+  {:else if s.kind === 'toggle'}
     <Switch
       checked={s.value === 'Enabled'}
       label={s.label}
-      disabled={busy || (s.value !== 'Enabled' && s.value !== 'Disabled')}
+      disabled={busy}
       onchange={() => ask(s, s.value === 'Enabled' ? 'Disabled' : 'Enabled')}
     />
+  {:else if s.kind === 'choice' && s.choices.length <= MAX_CHIPS}
+    <!-- Pressed is the BIOS value until the change is confirmed and written. -->
+    <div class="chips">
+      {#if !s.choices.some((c) => c.value === s.value)}<span class="secondary">{shown(s, s.value)}</span>{/if}
+      <ChipGroup label={s.label} options={s.choices} value={s.value} disabled={busy} onpick={(v) => ask(s, v)} />
+    </div>
   {:else}
     {@const options =
       s.kind === 'choice' ? s.choices : range(s.min, s.max).map((v) => ({ value: v, label: v }))}
@@ -172,9 +202,7 @@
       aria-modal="true"
       aria-labelledby="bios-confirm-title"
       tabindex="-1"
-      onkeydown={(e) => {
-        if (e.key === 'Escape') pending = null
-      }}
+      use:modal
     >
       <h2 id="bios-confirm-title">Change {p.setting.label}?</h2>
       <p>
@@ -183,7 +211,7 @@
       <p class="secondary">This writes to the BIOS. Some settings apply only after a restart.</p>
       <div class="actions">
         <button type="button" class="btn accent" onclick={confirm}>Change</button>
-        <button type="button" class="btn" use:focus onclick={() => (pending = null)}>Cancel</button>
+        <button type="button" class="btn" onclick={() => (pending = null)}>Cancel</button>
       </div>
     </div>
   </div>
@@ -244,6 +272,14 @@
 
   .text .secondary {
     font-size: 12px;
+  }
+
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px 12px;
   }
 
   select {

@@ -126,6 +126,9 @@ export function routineProblem(r: Routine): string | null {
     const problem = conditionProblem(c)
     if (problem) return problem
   }
+  if (r.conditions.some((c) => c.kind === 'longAc') && r.conditions.some((c) => c.kind === 'power' && !c.plugged)) {
+    return 'Days on AC never pass while on battery'
+  }
   const changes = r.actions.thermal || r.actions.battery || r.actions.powerMode
   return changes || r.notify ? null : 'Pick something to change, or turn on Notify'
 }

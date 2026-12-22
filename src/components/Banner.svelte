@@ -33,8 +33,8 @@
     gap: 12px;
     padding: 10px 12px;
     font-size: 12px;
-    background: color-mix(in srgb, #ff99a4 14%, transparent);
-    border: 1px solid color-mix(in srgb, #ff99a4 35%, var(--border));
+    background: color-mix(in srgb, var(--danger) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));
     border-radius: var(--r-ctl);
   }
 

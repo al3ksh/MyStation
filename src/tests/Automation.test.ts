@@ -172,4 +172,35 @@ describe('Routines page', () => {
     await waitFor(() => expect(toasts.items.map((t) => t.text)).toContain('Could not save settings: disk full'))
     await waitFor(() => expect(screen.getByRole('switch', { name: 'Office' }).getAttribute('aria-checked')).toBe('true'))
   })
+
+  test('a refused save keeps the editor open with what was entered', async () => {
+    stored = [routine()]
+    route('Office can never run: it needs days on AC while on battery.')
+    render(Automation)
+    await fireEvent.click(await screen.findByRole('button', { name: 'New routine' }))
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Mine' } })
+    await fireEvent.click(within(screen.getByRole('group', { name: 'Thermal mode' })).getByRole('button', { name: 'Quiet' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(toasts.items).toHaveLength(1))
+    expect((screen.getByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('Mine')
+    // Fixed and saved again, it is added once.
+    route()
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(saved().map((r) => r.name)).toEqual(['Office', 'Mine']))
+  })
+
+  test('the only routine has nowhere to move', async () => {
+    stored = [routine()]
+    render(Automation)
+    await screen.findByText('Office')
+    expect(screen.queryByRole('button', { name: 'Move Office up' })).toBeNull()
+  })
+
+  test('Notify and Undo are named on the card', async () => {
+    stored = [routine({ notify: true, restore: true })]
+    render(Automation)
+    await screen.findByText('Office')
+    expect(within(card('Office')).getByText('Notify')).toBeTruthy()
+    expect(within(card('Office')).getByText('Undo')).toBeTruthy()
+  })
 })

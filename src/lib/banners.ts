@@ -25,7 +25,7 @@ export const BANNER_TEXT: Record<BannerId, BannerText> = {
   },
   noWmi: {
     title: 'Windows sensors unavailable',
-    body: 'WMI could not be reached, so battery and temperature readings are missing. Restarting Windows usually fixes this.',
+    body: 'WMI could not be reached, so battery and temperature readings are missing. The app keeps trying; if this stays, restart Windows.',
   },
   noDcm: {
     title: 'Dell Command | Monitor not found',

@@ -14,6 +14,7 @@ export const api = {
   dismissOptimizerWarning: () => invoke<void>('dismiss_optimizer_warning'),
   /** Resizes the flyout to its content height (CSS px), keeping it anchored above the tray. */
   fitFlyout: (height: number) => invoke<void>('fit_flyout', { height }),
+  closeFlyout: () => invoke<void>('close_flyout'),
   getDeviceInfo: () => invoke<DeviceInfo>('get_device_info'),
   getAppName: () => invoke<string>('get_app_name'),
   getRoutines: () => invoke<Routine[]>('get_routines'),

@@ -1,8 +1,6 @@
 <script lang="ts">
   import { getVersion } from '@tauri-apps/api/app'
   import { openUrl } from '@tauri-apps/plugin-opener'
-  import { relaunch } from '@tauri-apps/plugin-process'
-  import { check, type Update } from '@tauri-apps/plugin-updater'
   import { onMount } from 'svelte'
   import Icon from '../../components/Icon.svelte'
   import Switch from '../../components/Switch.svelte'
@@ -11,6 +9,7 @@
   import { errorText, toasts } from '../../lib/toasts.svelte'
   import { POWER_MODE_LABEL } from '../../lib/labels'
   import type { DeviceInfo } from '../../lib/types'
+  import { updates } from '../../lib/updates.svelte'
 
   let { device, name }: { device: DeviceInfo | null; name: string } = $props()
 
@@ -20,6 +19,7 @@
   const app = $derived(live.app)
 
   onMount(() => {
+    updates.forgetAnswer()
     getVersion().then(
       (v) => (version = v),
       () => {},
@@ -57,46 +57,7 @@
     }
   }
 
-  type UpdateStatus =
-    | { kind: 'idle' }
-    | { kind: 'checking' }
-    | { kind: 'current' }
-    | { kind: 'available'; update: Update }
-    | { kind: 'installing' }
-    | { kind: 'failed'; message: string }
-  let update = $state<UpdateStatus>({ kind: 'idle' })
-
-  async function checkForUpdates() {
-    update = { kind: 'checking' }
-    try {
-      const found = await check()
-      update = found ? { kind: 'available', update: found } : { kind: 'current' }
-    } catch (e) {
-      update = { kind: 'failed', message: `Couldn't check for updates: ${errorText(e)}` }
-    }
-  }
-
-  /** The background check only knows the version: fetch the update itself, then install. */
-  async function installFound() {
-    update = { kind: 'checking' }
-    try {
-      const found = await check()
-      if (found) await install(found)
-      else update = { kind: 'current' }
-    } catch (e) {
-      update = { kind: 'failed', message: `Couldn't check for updates: ${errorText(e)}` }
-    }
-  }
-
-  async function install(found: Update) {
-    update = { kind: 'installing' }
-    try {
-      await found.downloadAndInstall()
-      await relaunch()
-    } catch (e) {
-      update = { kind: 'failed', message: `Couldn't install the update: ${errorText(e)}` }
-    }
-  }
+  const update = $derived(updates.status)
 
   const updateText = $derived.by(() => {
     switch (update.kind) {
@@ -175,15 +136,15 @@
       </div>
       {#if update.kind === 'available'}
         {@const found = update.update}
-        <button type="button" class="btn accent" onclick={() => install(found)}>Install and restart</button>
+        <button type="button" class="btn accent" onclick={() => updates.install(found)}>Install and restart</button>
       {:else if update.kind === 'idle' && app?.updateVersion}
-        <button type="button" class="btn accent" onclick={installFound}>Install and restart</button>
+        <button type="button" class="btn accent" onclick={() => updates.installFound()}>Install and restart</button>
       {:else}
         <button
           type="button"
           class="btn"
           disabled={update.kind === 'checking' || update.kind === 'installing'}
-          onclick={checkForUpdates}>Check for updates</button
+          onclick={() => updates.check()}>Check for updates</button
         >
       {/if}
     </div>
@@ -283,7 +244,7 @@
   }
 
   .error {
-    color: #ff99a4;
+    color: var(--danger);
   }
 
   .btn {

@@ -3,7 +3,7 @@
   import LineChart from '../../components/LineChart.svelte'
   import ModeControls from '../../components/ModeControls.svelte'
   import Icon from '../../components/Icon.svelte'
-  import { num, pct } from '../../lib/format'
+  import { memory, num, pct } from '../../lib/format'
   import { HISTORY_MINUTES } from '../../lib/history.svelte'
   import { driveNames, rate } from '../../lib/monitor'
   import { live } from '../../lib/telemetry.svelte'
@@ -19,7 +19,6 @@
   const mem = $derived(t?.mem && t.mem.totalMb > 0 ? t.mem : null)
   const drives = $derived(t?.drives ?? [])
   const names = $derived(driveNames(drives))
-  const gb = (mb: number) => num(mb / 1024, 1)
 </script>
 
 <div class="stack">
@@ -38,8 +37,7 @@
       {#if gpu}
         <span class="value num">{pct(gpu.loadPct)}</span>
         <span class="detail secondary num">
-          {num(gpu.clockMhz, 0, ' MHz')}{#if gpu.vramUsedMb != null && gpu.vramTotalMb != null}
-            · {gb(gpu.vramUsedMb)} / {gb(gpu.vramTotalMb)} GB{/if}
+          {num(gpu.clockMhz, 0, ' MHz')}{#if gpu.vramUsedMb != null && gpu.vramTotalMb != null}{` · ${memory(gpu.vramUsedMb, gpu.vramTotalMb)}`}{/if}
         </span>
       {:else}
         <span class="value secondary">{t?.gpu.state === 'asleep' ? 'Asleep' : '—'}</span>
@@ -48,7 +46,7 @@
     <div class="tile">
       <span class="name"><Icon name="memory" size={14} />Memory</span>
       <span class="value num">{pct(mem ? (mem.usedMb / mem.totalMb) * 100 : null)}</span>
-      {#if mem}<span class="detail secondary num">{gb(mem.usedMb)} / {gb(mem.totalMb)} GB</span>{/if}
+      {#if mem}<span class="detail secondary num">{memory(mem.usedMb, mem.totalMb)}</span>{/if}
     </div>
     {#each drives as d, i (d.index)}
       <div class="tile">

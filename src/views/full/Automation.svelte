@@ -29,25 +29,29 @@
     return () => void unlisten.then((u) => u())
   })
 
-  // Every change saves at once, like Windows Settings; saves run in order.
-  let saving = Promise.resolve()
-  function save(next: Routine[]) {
+  // Every change saves at once, like Windows Settings; saves run in order. True once saved.
+  let saving = Promise.resolve(true)
+  function save(next: Routine[]): Promise<boolean> {
+    const before = routines
     routines = next
     saving = saving.then(async () => {
       try {
         await api.setRoutines(next)
+        return true
       } catch (e) {
         toasts.push(errorText(e))
-        routines = await api.getRoutines().catch(() => routines)
+        routines = await api.getRoutines().catch(() => before)
+        return false
       }
     })
+    return saving
   }
 
-  function edit(change: (r: Routine[]) => void) {
-    if (!routines) return
+  async function edit(change: (r: Routine[]) => void): Promise<boolean> {
+    if (!routines) return false
     const next = $state.snapshot(routines) as Routine[]
     change(next)
-    save(next)
+    return save(next)
   }
 
   function open(index: number | null) {
@@ -72,19 +76,26 @@
     )
   }
 
+  // The editor closes only once saved, so a refused save loses nothing.
+  let busy = $state(false)
+  async function close(change: (r: Routine[]) => void) {
+    if (busy) return
+    busy = true
+    if (await edit(change)) editing = null
+    busy = false
+  }
+
   function finish(r: Routine) {
     const index = editing?.index ?? null
-    edit((list) => {
+    void close((list) => {
       if (index === null) list.push(r)
       else list[index] = r
     })
-    editing = null
   }
 
   function remove() {
     const index = editing?.index ?? null
-    if (index !== null) edit((list) => list.splice(index, 1))
-    editing = null
+    if (index !== null) void close((list) => list.splice(index, 1))
   }
 
   function act(call: Promise<void>) {

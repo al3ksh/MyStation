@@ -123,15 +123,16 @@ unsafe fn display(path: &DISPLAYCONFIG_PATH_INFO, modes: &[DISPLAYCONFIG_MODE_IN
     }
 }
 
-/// The displays showing the desktop right now.
-pub fn displays() -> Vec<RawDisplay> {
+/// The displays showing the desktop right now; `None` when that can't be read, or with every
+/// display off (locked or asleep), which says nothing about what is connected.
+pub fn displays() -> Option<Vec<RawDisplay>> {
     // SAFETY: the arrays are sized by GetDisplayConfigBufferSizes and only read after a successful query.
     unsafe {
         // A display plugged in between the two calls changes the sizes; try again then.
         for _ in 0..3 {
             let (mut path_count, mut mode_count) = (0u32, 0u32);
             if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut path_count, &mut mode_count) != ERROR_SUCCESS {
-                return Vec::new();
+                return None;
             }
             let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
             let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
@@ -147,13 +148,13 @@ pub fn displays() -> Vec<RawDisplay> {
                 continue;
             }
             if read != ERROR_SUCCESS {
-                return Vec::new();
+                return None;
             }
             paths.truncate(path_count as usize);
             modes.truncate(mode_count as usize);
-            return paths.iter().filter_map(|p| display(p, &modes)).collect();
+            return (!paths.is_empty()).then(|| paths.iter().filter_map(|p| display(p, &modes)).collect());
         }
-        Vec::new()
+        None
     }
 }
 
@@ -171,7 +172,7 @@ mod tests {
     #[test]
     fn reads_the_active_displays() {
         // Every machine running the tests shows a desktop on at least one display.
-        let d = displays();
+        let d = displays().unwrap();
         assert!(!d.is_empty());
         assert!(d.iter().all(|d| d.current.width > 0 && d.current.hz > 0.0), "{d:?}");
         assert!(d.iter().any(|d| !d.offered.is_empty()), "{d:?}");

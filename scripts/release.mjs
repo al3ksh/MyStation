@@ -5,16 +5,18 @@
 //   node scripts/release.mjs --dry-run  build + write latest.json, publish nothing
 //
 // The notes come from the version's section in CHANGELOG.md. Publishing needs a clean tree on
-// master, level with origin/master; the script tags that commit itself and pushes the tag, so
-// the release always points at what was built.
+// master, level with origin/master, that CI passed; the script tags that commit itself and
+// pushes the tag, so the release always points at what was built.
 //
 // The signing key stays on this machine (~/.tauri/myprecision.key by default,
-// override with TAURI_SIGNING_PRIVATE_KEY).
+// override with TAURI_SIGNING_PRIVATE_KEY). An installer that installed apps would refuse,
+// because it is signed with another key, is never published.
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { notesFor } from './changelog.mjs'
+import { signedBy } from './signature.mjs'
 
 const REPO = 'al3ksh/MyStation'
 const dryRun = process.argv.includes('--dry-run')
@@ -47,6 +49,12 @@ if (!dryRun) {
   if (head !== git('rev-parse', 'origin/master')) fail('master is not level with origin/master')
   const tagged = gitOk('rev-parse', '--verify', '--quiet', `${tag}^{commit}`)
   if (tagged && tagged !== head) fail(`${tag} already exists on another commit`)
+
+  const query = ['run', 'list', '--repo', REPO, '--workflow', 'ci.yml', '--commit', head, '--limit', '1']
+  const [ci] = JSON.parse(execFileSync('gh', [...query, '--json', 'status,conclusion'], { encoding: 'utf8' }))
+  if (ci?.conclusion !== 'success') {
+    fail(`CI has not passed for ${head.slice(0, 7)}: ${ci ? ci.conclusion || ci.status : 'no run'}`)
+  }
 }
 
 const env = { ...process.env }
@@ -61,6 +69,10 @@ const dir = 'target/release/bundle/nsis'
 const installer = `${productName}_${version}_x64-setup.exe`
 const path = join(dir, installer)
 if (!existsSync(`${path}.sig`)) throw new Error(`missing ${path}.sig — was the build signed?`)
+const signature = readFileSync(`${path}.sig`, 'utf8').trim()
+if (!signedBy(conf.plugins.updater.pubkey, signature, readFileSync(path))) {
+  fail('the installer is not signed with the key installed apps trust (plugins.updater.pubkey)')
+}
 
 // GitHub turns spaces in asset names into dots; the product name has none.
 const manifest = {
@@ -69,7 +81,7 @@ const manifest = {
   pub_date: new Date().toISOString(),
   platforms: {
     'windows-x86_64': {
-      signature: readFileSync(`${path}.sig`, 'utf8').trim(),
+      signature,
       url: `https://github.com/${REPO}/releases/download/${tag}/${installer}`,
     },
   },

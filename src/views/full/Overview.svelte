@@ -4,7 +4,8 @@
   import Icon from '../../components/Icon.svelte'
   import ModeControls from '../../components/ModeControls.svelte'
   import Sparkline from '../../components/Sparkline.svelte'
-  import { num, pct, temp, watts, wh } from '../../lib/format'
+  import { batteryIcon } from '../../lib/battery'
+  import { memory, num, pct, temp, watts, wh } from '../../lib/format'
   import type { IconName } from '../../lib/icons'
   import { activeProfileLabel, PROFILE_LABEL } from '../../lib/labels'
   import { live } from '../../lib/telemetry.svelte'
@@ -54,7 +55,7 @@
         icon: 'gpu',
         name: 'GPU',
         value: !g || g.state === 'unavailable' ? '—' : g.state === 'asleep' ? 'Asleep' : temp(g.tempC),
-        sub: g?.state === 'active' ? `${pct(g.loadPct)} load` : 'Saving power',
+        sub: g?.state === 'active' ? `${pct(g.loadPct)} load` : g?.state === 'asleep' ? 'Saving power' : '',
       },
       {
         icon: 'fan',
@@ -66,7 +67,7 @@
         icon: 'memory',
         name: 'Memory',
         value: mem && mem.totalMb > 0 ? pct((mem.usedMb / mem.totalMb) * 100) : '—',
-        sub: mem ? `${num(mem.usedMb / 1024, 1)} of ${num(mem.totalMb / 1024, 0)} GB` : '',
+        sub: mem ? memory(mem.usedMb, mem.totalMb) : '',
       },
     ]
   })
@@ -74,7 +75,7 @@
 
 <div class="page">
   <section class="hero">
-    <span class="hero-icon"><Icon name={battery?.state === 'discharging' ? 'battery' : 'batteryCharging'} size={32} /></span>
+    <span class="hero-icon"><Icon name={batteryIcon(battery)} size={32} /></span>
     <div class="charge">
       <span class="big num">
         {#if battery?.percent != null}<AnimatedNumber value={battery.percent} suffix="%" />{:else}—{/if}
@@ -171,7 +172,7 @@
 
   .live {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
     gap: 8px;
   }
 

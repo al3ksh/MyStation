@@ -174,7 +174,7 @@ describe('Routine editor', () => {
     open()
     expect(chip('Windows power mode', "Don't change")).toBeTruthy()
     await fireEvent.click(chip('Thermal mode', 'Quiet'))
-    expect(chip('Windows power mode', 'Match thermal mode (Best power efficiency)')).toBeTruthy()
+    expect(chip('Windows power mode', 'Match thermal mode (Efficiency)')).toBeTruthy()
   })
 
   test('Delete only when editing; Cancel leaves', async () => {
@@ -188,5 +188,15 @@ describe('Routine editor', () => {
     expect((screen.getByRole('textbox', { name: 'Name' }) as HTMLInputElement).value).toBe('Office')
     await fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
     expect(second.ondelete).toHaveBeenCalled()
+  })
+
+  test('a number field stays while a listed value is typed on the way to another', async () => {
+    open(blank({ conditions: [{ kind: 'batteryBelow', percent: 25 }, { kind: 'longAc', days: 5 }] }), false)
+    const percent = screen.getByRole('spinbutton', { name: 'Battery percent' })
+    await fireEvent.input(percent, { target: { value: '10' } })
+    expect(screen.queryByRole('spinbutton', { name: 'Battery percent' })).toBe(percent)
+    const days = screen.getByRole('spinbutton', { name: 'Days count' })
+    await fireEvent.input(days, { target: { value: '1' } })
+    expect(screen.queryByRole('spinbutton', { name: 'Days count' })).toBe(days)
   })
 })

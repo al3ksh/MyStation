@@ -122,15 +122,22 @@
 
   .name {
     font-size: 13px;
+    max-width: 100%;
+  }
+
+  .centered .name {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 100%;
   }
 
   .sub {
     font-size: 11px;
     opacity: 0.75;
+  }
+
+  .checked .sub {
+    opacity: 1;
   }
 
   .locked button {
